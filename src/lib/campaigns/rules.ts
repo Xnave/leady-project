@@ -146,8 +146,8 @@ export function inSendWindow(at: Date, tz: string, window: SendWindow = DEFAULT_
 }
 
 /**
- * A quiet-hours or follow-up wait stays off the tick until that wait is over.
- * Anything else that is already due stays on the tick.
+ * A quiet-hours or follow-up wait stays asleep until that wait is over.
+ * Anything else that is already due can run.
  */
 export function includeInCampaignTick(
   row: { waitReason: string; sendWindow: unknown; timezone: string },
@@ -165,8 +165,8 @@ export function includeInCampaignTick(
 }
 
 /**
- * Next time the worker will walk this campaign. Ticks are every fifteen minutes,
- * and only inside the send window. A paused, draft, finished, or canceled
+ * Next time the worker will walk this campaign. Wakes snap to fifteen-minute
+ * slots, and only inside the send window. A paused, draft, finished, or canceled
  * campaign has no next pass. After the daily limit, the next pass is tomorrow's window.
  */
 export function nextCampaignPass(
@@ -187,6 +187,26 @@ export function nextCampaignPass(
     if (inSendWindow(at, opts.tz, window)) return at;
   }
   return null;
+}
+
+/**
+ * When the next silence step becomes due. The opener time feeds a reminder;
+ * the reminder time feeds an escalate step that follows a send. Whichever is sooner.
+ */
+export function earliestSilenceAt(
+  steps: FollowUpStep[],
+  earliest: { openerSentAt: Date | null; reminderSentAt: Date | null },
+): Date | null {
+  const send = steps.find((step) => step.onSilence === "send" && step.templateId);
+  const escalate = steps.find((step) => step.onSilence === "escalate");
+  let at: number | null = null;
+  if (send && earliest.openerSentAt) at = earliest.openerSentAt.getTime() + send.delayMs;
+  const escalateFrom = send ? earliest.reminderSentAt : earliest.openerSentAt;
+  if (escalate && escalateFrom) {
+    const next = escalateFrom.getTime() + escalate.delayMs;
+    at = at == null ? next : Math.min(at, next);
+  }
+  return at == null ? null : new Date(at);
 }
 
 // ─── Who is skipped ─────────────────────────────────────────────────────────

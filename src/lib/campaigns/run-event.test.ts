@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CAMPAIGN_RUN_EVENT, CAMPAIGN_TICK_MS, campaignRunEvent } from "./run-event";
+import { CAMPAIGN_RUN_EVENT, CAMPAIGN_TICK_MS, CAMPAIGN_WAIT_EVENT, campaignRunEvent, campaignWaitEvent } from "./run-event";
 
 describe("campaignRunEvent", () => {
   const at = new Date("2026-11-05T09:00:30.000Z");
@@ -19,5 +19,15 @@ describe("campaignRunEvent", () => {
 
   it("does not share an id across campaigns", () => {
     expect(campaignRunEvent("t1", "c1", at).id).not.toBe(campaignRunEvent("t1", "c2", at).id);
+  });
+});
+
+describe("campaignWaitEvent", () => {
+  it("collapses a second schedule for the same moment", () => {
+    const at = "2026-11-06T07:00:00.000Z";
+    const first = campaignWaitEvent("t1", "c1", at);
+    expect(campaignWaitEvent("t1", "c1", at).id).toBe(first.id);
+    expect(campaignWaitEvent("t1", "c1", "2026-11-07T07:00:00.000Z").id).not.toBe(first.id);
+    expect(first).toMatchObject({ name: CAMPAIGN_WAIT_EVENT, data: { tenantId: "t1", campaignId: "c1", at } });
   });
 });

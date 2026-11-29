@@ -12,6 +12,7 @@ import {
   inSendWindow,
   documentsFollowUps,
   FOLLOW_UP_DELAY_MS,
+  earliestSilenceAt,
   nextCampaignPass,
   summarizeRunTiming,
   nextStatus,
@@ -94,6 +95,27 @@ describe("nextCampaignPass", () => {
     expect(pass("2026-11-05T10:00:00", { status: "paused" })).toBeNull();
     expect(pass("2026-11-05T10:00:00", { status: "draft" })).toBeNull();
     expect(pass("2026-11-05T10:00:00", { dailyCeiling: true })?.toISOString()).toBe(il("2026-11-06T09:00:00").toISOString());
+  });
+});
+
+describe("earliestSilenceAt", () => {
+  const steps = [
+    { templateId: "tpl", delayMs: 48 * 3600 * 1000, onSilence: "send" as const },
+    { templateId: null, delayMs: 48 * 3600 * 1000, onSilence: "escalate" as const },
+  ];
+
+  it("wakes at the sooner of the reminder and the escalate step", () => {
+    const opener = il("2026-11-05T10:00:00");
+    const reminder = il("2026-11-07T10:00:00");
+    expect(earliestSilenceAt(steps, { openerSentAt: opener, reminderSentAt: null })?.toISOString()).toBe(il("2026-11-07T10:00:00").toISOString());
+    expect(earliestSilenceAt(steps, { openerSentAt: opener, reminderSentAt: reminder })?.toISOString()).toBe(il("2026-11-07T10:00:00").toISOString());
+  });
+
+  it("uses the opener when the escalate step has no reminder", () => {
+    const opener = il("2026-11-05T10:00:00");
+    expect(earliestSilenceAt([{ templateId: null, delayMs: 3600_000, onSilence: "escalate" }], { openerSentAt: opener, reminderSentAt: null })?.toISOString()).toBe(
+      il("2026-11-05T11:00:00").toISOString(),
+    );
   });
 });
 

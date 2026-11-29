@@ -18,9 +18,11 @@ import {
   CAMPAIGN_SEND_GAP_MIN_MS,
   campaignSendWindow,
   DUE_CAMPAIGNS_PER_TICK,
+  earliestSilenceAt,
   FREQUENCY_CAP_DAYS,
   includeInCampaignTick,
   inSendWindow,
+  nextCampaignPass,
   isArchivedValue,
   OPEN_CONVERSATION_DAYS,
   paramSchema,
@@ -1215,7 +1217,7 @@ export async function finishCampaignRun(tenantId: string, campaignId: string): P
   return "sending";
 }
 
-/** Campaigns the tick should run now. A quiet-hours or follow-up wait stays off until that wait is over. */
+/** Campaigns a wake would run now. A quiet-hours or follow-up wait stays off until that wait is over. */
 export async function dueCampaigns(now = new Date()): Promise<{ id: string; tenantId: string }[]> {
   const rows = await prisma.campaign.findMany({
     where: { status: { in: ["scheduled", "sending"] }, scheduledAt: { lte: now } },
@@ -1251,4 +1253,77 @@ export async function dueCampaigns(now = new Date()): Promise<{ id: string; tena
     due.push({ id: row.id, tenantId: row.tenantId });
   }
   return due;
+}
+
+export type CampaignWakeReason = "quiet_hours" | "daily_ceiling" | "waiting_follow_up" | "not_due" | "continue";
+
+/** When to wake this campaign again. `waiting_for_clients` has no wake; the hourly sync starts it. */
+export async function nextCampaignWake(
+  tenantId: string,
+  campaignId: string,
+  reason: CampaignWakeReason,
+  now = new Date(),
+): Promise<string | null> {
+  const campaign = await prisma.campaign.findFirst({
+    where: { id: campaignId, tenantId },
+    select: {
+      status: true,
+      scheduledAt: true,
+      sendWindow: true,
+      followUps: true,
+      tenant: { select: { timezone: true } },
+    },
+  });
+  if (!campaign || (campaign.status !== "scheduled" && campaign.status !== "sending")) return null;
+  const tz = campaign.tenant.timezone || "Asia/Jerusalem";
+  const window = campaignSendWindow(campaign.sendWindow);
+  const pass = (from: Date, dailyCeiling = false) =>
+    nextCampaignPass(from, { status: campaign.status, scheduledAt: campaign.scheduledAt, tz, window, dailyCeiling });
+
+  let at: Date | null = null;
+  if (reason === "waiting_follow_up") {
+    if ((await threadsMissing(campaignId, tenantId)) || (await unknownNeedsTask(campaignId, tenantId))) {
+      at = pass(now);
+    }
+    const steps = parseFollowUps(campaign.followUps);
+    const opener = await prisma.campaignSend.findFirst({
+      where: {
+        campaignId,
+        tenantId,
+        status: "sent",
+        startedAt: null,
+        escalatedAt: null,
+        reminderSentAt: null,
+        reminderClaimedAt: null,
+        sentAt: { not: null },
+      },
+      orderBy: { sentAt: "asc" },
+      select: { sentAt: true },
+    });
+    const reminder = await prisma.campaignSend.findFirst({
+      where: {
+        campaignId,
+        tenantId,
+        status: "sent",
+        startedAt: null,
+        escalatedAt: null,
+        reminderSentAt: { not: null },
+      },
+      orderBy: { reminderSentAt: "asc" },
+      select: { reminderSentAt: true },
+    });
+    const silenceAt = earliestSilenceAt(steps, {
+      openerSentAt: opener?.sentAt ?? null,
+      reminderSentAt: reminder?.reminderSentAt ?? null,
+    });
+    if (silenceAt) {
+      const inside = inSendWindow(silenceAt, tz, window) ? silenceAt : pass(silenceAt);
+      if (inside && (!at || inside < at)) at = inside;
+    }
+  } else {
+    at = pass(now, reason === "daily_ceiling");
+  }
+  if (at && at.getTime() <= now.getTime()) at = pass(new Date(now.getTime() + 1), reason === "daily_ceiling");
+  if (!at || at.getTime() <= now.getTime()) return null;
+  return at.toISOString();
 }

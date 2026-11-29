@@ -11,7 +11,7 @@ Client campaigns PR 2 (ClickUp `z8rp3ff7x5`). A tenant's **own CRM** is synced i
 | Smart NPV connector | `src/lib/client-sources/smartnpv.ts` (field catalog, paging, deal date). HTTP goes through `fetchSmartClientList` in `src/lib/documents/smart-npv.ts`, the one module that talks to Smart NPV and only to `www.snpv.co.il`. |
 | Generic sync (pure, store injected) | `src/lib/client-sources/sync.ts` |
 | Prisma store, encryption, public view | `src/lib/client-sources/store.ts` |
-| Inngest | `client-source-sync` (event `client-sources/sync.requested`, one step per page, one run per source) and `client-sources-hourly` (hourly incremental) in `src/inngest/functions.ts` |
+| Inngest | `client-source-sync` (event `client-sources/sync.requested`, one step per page, one run per source) and `client-sources-hourly` (`0 * * * *`, same minute as the digest) in `src/inngest/functions.ts`. See [scheduled-jobs.md](scheduled-jobs.md). |
 | Admin screen | `/admin/client-sources/[tenantId]` (link on each tenant row in `/admin`) |
 | Clients tab | Not here: `/clients` is the documents screen and lists document files only ([documents.md](documents.md#clients-screen)). Contacts are a campaign audience. |
 
@@ -61,7 +61,7 @@ Sessions are cached per source while a process is warm, keyed on a hash of the c
 ## Sync modes
 
 - **full** (admin "sync now"): clients from `syncSince`. It does not move that timestamp. With no `syncSince`, Smart NPV falls back to 1 January 2000.
-- **incremental** (hourly cron): clients modified since the last successful sync, minus one day, and not before `syncSince`.
+- **incremental** (hourly cron, minute 0): clients modified since the last successful sync, minus one day, and not before `syncSince`. When that sync inserts contacts, it queues any campaign waiting on an empty audience. An empty sync does not.
 - **test** (admin): first page only, writes nothing, returns counts and field names.
 
 Connector setup, connection tests, and manual syncs are managed only from Admin → Client Sources. The Clients tab is read-only. Local manual syncs run inline so failures appear in the `npm run dev` terminal. Production manual syncs are queued through Inngest.
