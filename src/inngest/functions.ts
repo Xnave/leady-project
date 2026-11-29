@@ -280,13 +280,13 @@ export const clientSourcesHourly = inngest.createFunction(
 );
 
 /**
- * Every 5 minutes: queue a run for each campaign that is due. The event id is
- * per campaign per 5-minute slot, shared with confirm and resume, so a kick and
- * a tick in the same window queue one run.
+ * Every 15 minutes: queue a run for each campaign that is due. The event id is
+ * per campaign per 15-minute slot, shared with confirm and resume, so a kick and
+ * a tick in the same window queue one run. The gap lets Neon suspend between ticks.
  */
 export const campaignsTick = inngest.createFunction(
   { id: "campaigns-tick", retries: 1 },
-  { cron: "*/5 * * * *" },
+  { cron: "*/15 * * * *" },
   async ({ step }) => {
     const nowIso = await step.run("now", () => new Date().toISOString());
     const due = await step.run("due", async () => {
@@ -366,6 +366,13 @@ export const campaignRun = inngest.createFunction(
 //     }),
 // );
 
-export const inngestFunctions = [runAgentTurn, nudgeIfSilent, crmDigest, ownerAlert, clientSourceSync, clientSourcesHourly, campaignsTick, campaignRun
+/** Crons stay off Preview deploys. Production always runs them; staging opts in with INNGEST_CRONS=1. */
+function cronsEnabled(): boolean {
+  return process.env.VERCEL_ENV === "production" || process.env.INNGEST_CRONS === "1";
+}
+
+const cronFunctions = cronsEnabled() ? [crmDigest, clientSourcesHourly, campaignsTick] : [];
+
+export const inngestFunctions = [runAgentTurn, nudgeIfSilent, ownerAlert, clientSourceSync, campaignRun, ...cronFunctions
     // , purgeRapidDemos
 ];

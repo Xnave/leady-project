@@ -8,6 +8,7 @@ import {
   estimateCostUsd,
   CHUNK_SIZE,
   averageRowMs,
+  includeInCampaignTick,
   inSendWindow,
   documentsFollowUps,
   FOLLOW_UP_DELAY_MS,
@@ -79,8 +80,8 @@ describe("nextCampaignPass", () => {
       dailyCeiling: extra?.dailyCeiling,
     });
 
-  it("uses the next five-minute tick inside the window", () => {
-    expect(pass("2026-11-05T10:07:00")?.toISOString()).toBe(il("2026-11-05T10:10:00").toISOString());
+  it("uses the next fifteen-minute tick inside the window", () => {
+    expect(pass("2026-11-05T10:07:00")?.toISOString()).toBe(il("2026-11-05T10:15:00").toISOString());
   });
 
   it("waits for the next open morning after hours, and skips Saturday", () => {
@@ -89,10 +90,31 @@ describe("nextCampaignPass", () => {
   });
 
   it("does not pass a future start, a pause, or today's limit", () => {
-    expect(pass("2026-11-05T10:00:00", { scheduledAt: "2026-11-06T10:03:00" })?.toISOString()).toBe(il("2026-11-06T10:05:00").toISOString());
+    expect(pass("2026-11-05T10:00:00", { scheduledAt: "2026-11-06T10:03:00" })?.toISOString()).toBe(il("2026-11-06T10:15:00").toISOString());
     expect(pass("2026-11-05T10:00:00", { status: "paused" })).toBeNull();
     expect(pass("2026-11-05T10:00:00", { status: "draft" })).toBeNull();
     expect(pass("2026-11-05T10:00:00", { dailyCeiling: true })?.toISOString()).toBe(il("2026-11-06T09:00:00").toISOString());
+  });
+});
+
+describe("includeInCampaignTick", () => {
+  const row = { waitReason: "", sendWindow: null, timezone: TZ };
+  const now = il("2026-11-05T21:00:00");
+
+  it("keeps a due campaign with no wait", () => {
+    expect(includeInCampaignTick(row, now, null)).toBe(true);
+  });
+
+  it("skips quiet hours until the send window is open", () => {
+    expect(includeInCampaignTick({ ...row, waitReason: "quiet_hours" }, now, null)).toBe(false);
+    expect(includeInCampaignTick({ ...row, waitReason: "quiet_hours" }, il("2026-11-05T10:00:00"), null)).toBe(true);
+  });
+
+  it("skips a follow-up wait until a reminder is due or nobody is left waiting", () => {
+    const waiting = { ...row, waitReason: "waiting_follow_up" };
+    expect(includeInCampaignTick(waiting, now, { stillWaiting: true, reminderDue: false })).toBe(false);
+    expect(includeInCampaignTick(waiting, now, { stillWaiting: true, reminderDue: true })).toBe(true);
+    expect(includeInCampaignTick(waiting, now, { stillWaiting: false, reminderDue: false })).toBe(true);
   });
 });
 

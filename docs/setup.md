@@ -226,7 +226,7 @@ NEXT_PUBLIC_APP_URL="https://<staging-alias>" pnpm zernio:webhook:dev
 
 Leave the production webhook in place. Re-register only if that hostname changes. `ZERNIO_WEBHOOK_SECRET` is required on every Vercel environment, including preview.
 
-Staging needs its own Inngest environment. The webhook only enqueues `agent/turn.requested`; without Inngest the message is saved and nobody replies. Put `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, and `INNGEST_ENV=staging` on the `staging` git branch only (Vercel Preview scope). Do not copy the production Inngest keys onto Preview deploys: a preview sync can replace the production serve URL. Leave `DIGEST_WHATSAPP_ENABLED` unset on staging so the hourly digest does not send from the staging database.
+Staging needs its own Inngest environment. The webhook only enqueues `agent/turn.requested`; without Inngest the message is saved and nobody replies. Put `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_ENV=staging`, and `INNGEST_CRONS=1` on the long-lived preview git branch only (`develop`; there is no `staging` branch). Crons are not registered on other Preview deploys. Do not copy the production Inngest keys onto Preview deploys: a preview sync can replace the production serve URL. Leave `DIGEST_WHATSAPP_ENABLED` unset on staging so the hourly digest does not send from the staging database.
 
 Production still replies to your test number. To move that sender onto staging without a redeploy, open `/admin` in each app:
 

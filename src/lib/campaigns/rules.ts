@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CAMPAIGN_TICK_MS } from "./run-event";
 
 /**
  * Pure send rules for client campaigns: who is skipped and why, when sending
@@ -144,10 +145,27 @@ export function inSendWindow(at: Date, tz: string, window: SendWindow = DEFAULT_
   return minute >= day.startMinute && minute < day.endMinute;
 }
 
-const CAMPAIGN_TICK_MS = 5 * 60 * 1000;
+/**
+ * A quiet-hours or follow-up wait stays off the tick until that wait is over.
+ * Anything else that is already due stays on the tick.
+ */
+export function includeInCampaignTick(
+  row: { waitReason: string; sendWindow: unknown; timezone: string },
+  now: Date,
+  followUp: { stillWaiting: boolean; reminderDue: boolean } | null,
+): boolean {
+  if (row.waitReason === "quiet_hours") {
+    return inSendWindow(now, row.timezone || "Asia/Jerusalem", campaignSendWindow(row.sendWindow));
+  }
+  if (row.waitReason === "waiting_follow_up") {
+    if (!followUp) return false;
+    return followUp.reminderDue || !followUp.stillWaiting;
+  }
+  return true;
+}
 
 /**
- * Next time the worker will walk this campaign. Ticks are every five minutes,
+ * Next time the worker will walk this campaign. Ticks are every fifteen minutes,
  * and only inside the send window. A paused, draft, finished, or canceled
  * campaign has no next pass. After the daily limit, the next pass is tomorrow's window.
  */
@@ -163,7 +181,8 @@ export function nextCampaignPass(
     if (tomorrow > start) start = tomorrow;
   }
   const snapped = Math.ceil(start.getTime() / CAMPAIGN_TICK_MS) * CAMPAIGN_TICK_MS;
-  for (let i = 0; i < 8 * 24 * 12; i++) {
+  const slotsPerHour = Math.round(3_600_000 / CAMPAIGN_TICK_MS);
+  for (let i = 0; i < 8 * 24 * slotsPerHour; i++) {
     const at = new Date(snapped + i * CAMPAIGN_TICK_MS);
     if (inSendWindow(at, opts.tz, window)) return at;
   }

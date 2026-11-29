@@ -5,7 +5,7 @@ import { confirmBodySchema, confirmCampaign } from "@/lib/campaigns/manage";
 import { campaignRunEvent } from "@/lib/campaigns/run-event";
 import { campaignAccessOr403, errorStatus } from "@/lib/campaigns/route-gate";
 
-/** Owner declaration + schedule. Kicks a run right away when it is due now; the 5-minute tick covers the rest. */
+/** Owner declaration + schedule. Kicks a run right away when it is due now; the 15-minute tick covers the rest. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const access = await campaignAccessOr403();
   if (access instanceof Response) return access;

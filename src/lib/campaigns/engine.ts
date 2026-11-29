@@ -19,6 +19,7 @@ import {
   campaignSendWindow,
   DUE_CAMPAIGNS_PER_TICK,
   FREQUENCY_CAP_DAYS,
+  includeInCampaignTick,
   inSendWindow,
   isArchivedValue,
   OPEN_CONVERSATION_DAYS,
@@ -1214,11 +1215,40 @@ export async function finishCampaignRun(tenantId: string, campaignId: string): P
   return "sending";
 }
 
-/** Campaigns the tick should run now. */
+/** Campaigns the tick should run now. A quiet-hours or follow-up wait stays off until that wait is over. */
 export async function dueCampaigns(now = new Date()): Promise<{ id: string; tenantId: string }[]> {
-  return prisma.campaign.findMany({
+  const rows = await prisma.campaign.findMany({
     where: { status: { in: ["scheduled", "sending"] }, scheduledAt: { lte: now } },
-    select: { id: true, tenantId: true },
+    select: {
+      id: true,
+      tenantId: true,
+      waitReason: true,
+      sendWindow: true,
+      followUps: true,
+      tenant: { select: { timezone: true } },
+    },
     take: DUE_CAMPAIGNS_PER_TICK,
   });
+  const due: { id: string; tenantId: string }[] = [];
+  for (const row of rows) {
+    let followUp: { stillWaiting: boolean; reminderDue: boolean } | null = null;
+    if (row.waitReason === "waiting_follow_up") {
+      const steps = parseFollowUps(row.followUps);
+      followUp = {
+        stillWaiting: await followUpsWaiting(row.id, row.tenantId),
+        reminderDue: steps.length > 0 && (await remindersDue(row.id, row.tenantId, steps, now)),
+      };
+    }
+    if (
+      !includeInCampaignTick(
+        { waitReason: row.waitReason, sendWindow: row.sendWindow, timezone: row.tenant.timezone || "Asia/Jerusalem" },
+        now,
+        followUp,
+      )
+    ) {
+      continue;
+    }
+    due.push({ id: row.id, tenantId: row.tenantId });
+  }
+  return due;
 }
