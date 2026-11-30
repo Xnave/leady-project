@@ -107,11 +107,20 @@ vi.mock("./store", () => ({
 }));
 vi.mock("@/lib/dev-auth-bypass", () => ({ isProductionRuntime: () => isProductionRuntime() }));
 
-const { prepareCampaignRun, resolveAudience, sendCampaignChunk, freezeAudience } = await import("./engine");
+const {
+  prepareCampaignRun,
+  resolveAudience,
+  sendCampaignChunk: sendCampaignChunkRaw,
+  freezeAudience,
+} = await import("./engine");
 const { prisma } = await import("@/lib/db");
 
 // Thursday 11:00 in Israel: inside sending hours.
 const NOW = new Date("2026-11-05T09:00:00Z");
+const noSleep = { sleep: async () => {} };
+/** Chunk helper that skips the real send-gap pause. */
+const sendCampaignChunk = (tenantId: string, campaignId: string, limit: number, now = NOW) =>
+  sendCampaignChunkRaw(tenantId, campaignId, limit, now, noSleep);
 
 function seed(opts: { declaration?: boolean; phones?: string[] } = {}) {
   for (const k of Object.keys(db)) delete db[k];
@@ -131,7 +140,7 @@ function seed(opts: { declaration?: boolean; phones?: string[] } = {}) {
       batchStartAt: 0,
       materializedAt: NOW,
       audience: { kind: "leads", leadIds: ["x"] },
-      params: [],
+      params: [{ source: "first_name", value: "", fallback: "", key: "" }],
     },
   ];
   db.ownerDeclaration = opts.declaration === false ? [] : [{ id: "d1", tenantId: "t1", campaignId: "c1" }];
@@ -145,7 +154,8 @@ function seed(opts: { declaration?: boolean; phones?: string[] } = {}) {
     leadId: null,
     status: "queued",
     skipReason: "",
-    params: [`N${i}`],
+    // Stale freeze values — send recomputes from live campaign.params + name.
+    params: ["stale"],
     sentAt: null,
     startedAt: null,
     escalatedAt: null,
@@ -193,6 +203,15 @@ describe("sendCampaignChunk", () => {
     expect(sendWhatsAppTemplate).toHaveBeenCalledTimes(3);
     expect(sendWhatsAppTemplate.mock.calls[0][0]).toMatchObject({ accountId: "acc-1", phone: "972501111111", params: ["N0"] });
     expect(db.campaignSend.every((s) => s.status === "sent" && s.sentAt instanceof Date)).toBe(true);
+  });
+
+  it("resolves params from live campaign.params, not the frozen row", async () => {
+    db.campaign[0].params = [{ source: "text", value: "live", fallback: "", key: "" }];
+    db.campaignSend[0].params = ["stale"];
+    const res = await sendCampaignChunk("t1", "c1", 1, NOW);
+    expect(res.sent).toBe(1);
+    expect(sendWhatsAppTemplate.mock.calls[0][0]).toMatchObject({ params: ["live"] });
+    expect(db.campaignSend[0].params).toEqual(["live"]);
   });
 
   it("a retried or overlapping chunk does not send twice", async () => {

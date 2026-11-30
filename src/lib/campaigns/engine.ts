@@ -317,6 +317,44 @@ function paramWho(r: { name: string; mapped?: unknown }, businessName: string) {
   return { name: r.name, businessName, mapped: r.mapped };
 }
 
+/** Contact/lead payload for resolving template params at send time (live campaign.params). */
+async function paramWhoBySend(
+  tenantId: string,
+  rows: { contactId: string | null; leadId: string | null }[],
+): Promise<Map<string, { name: string; mapped?: unknown }>> {
+  const out = new Map<string, { name: string; mapped?: unknown }>();
+  const contactIds = [...new Set(rows.flatMap((r) => (r.contactId ? [r.contactId] : [])))];
+  const leadIds = [...new Set(rows.flatMap((r) => (r.leadId ? [r.leadId] : [])))];
+  if (contactIds.length) {
+    const contacts = await prisma.contact.findMany({
+      where: { tenantId, id: { in: contactIds } },
+      select: { id: true, name: true, mapped: true },
+    });
+    for (const c of contacts) out.set(`c:${c.id}`, { name: c.name, mapped: c.mapped });
+  }
+  if (leadIds.length) {
+    const leads = await prisma.lead.findMany({
+      where: { tenantId, id: { in: leadIds } },
+      select: { id: true, displayName: true, fields: true, externalUserId: true },
+    });
+    for (const l of leads) out.set(`l:${l.id}`, { name: leadDisplayName(l), mapped: l.fields });
+  }
+  return out;
+}
+
+function liveParamsForRow(
+  row: { contactId: string | null; leadId: string | null; name: string },
+  specs: ReturnType<typeof parseParamSpecs>,
+  biz: string,
+  whoByKey: Map<string, { name: string; mapped?: unknown }>,
+): string[] | null {
+  const loaded =
+    (row.contactId ? whoByKey.get(`c:${row.contactId}`) : undefined) ??
+    (row.leadId ? whoByKey.get(`l:${row.leadId}`) : undefined);
+  const who = { name: loaded?.name || row.name || "", mapped: loaded?.mapped };
+  return resolveParams(specs, paramWho(who, biz));
+}
+
 async function businessName(tenantId: string): Promise<string> {
   const t = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } });
   return t?.name ?? "";
@@ -537,6 +575,7 @@ type ClockRow = {
   campaignId: string;
   phone: string;
   name: string;
+  contactId: string | null;
   leadId: string | null;
   status: string;
   params: unknown;
@@ -1006,7 +1045,7 @@ async function archivedByContact(tenantId: string, contactIds: string[]): Promis
   return out;
 }
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type ChunkResult = {
   sent: number;
@@ -1024,12 +1063,24 @@ export type ChunkResult = {
   followUpsLeft: number;
 };
 
+export type SendChunkDeps = {
+  /** Pause between recipients. Tests pass a no-op. */
+  sleep?: (ms: number) => Promise<void>;
+};
+
 /**
  * Send up to `limit` queued rows. Each row is re-checked against the skip rules
  * first (someone may have opted out or replied since), then claimed with a
  * conditional update so a retried step cannot send it twice.
  */
-export async function sendCampaignChunk(tenantId: string, campaignId: string, limit: number, now = new Date()): Promise<ChunkResult> {
+export async function sendCampaignChunk(
+  tenantId: string,
+  campaignId: string,
+  limit: number,
+  now = new Date(),
+  deps?: SendChunkDeps,
+): Promise<ChunkResult> {
+  const sleep = deps?.sleep ?? defaultSleep;
   const chunkStarted = Date.now();
   const result: ChunkResult = { sent: 0, skipped: 0, failed: 0, attempted: 0, queuedLeft: 0, elapsedMs: 0, processMs: 0, rows: 0, followUpsLeft: 0 };
   const finish = (): ChunkResult => {
@@ -1038,7 +1089,7 @@ export async function sendCampaignChunk(tenantId: string, campaignId: string, li
   };
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, tenantId },
-    include: { template: true, tenant: { select: { timezone: true } } },
+    include: { template: true, tenant: { select: { timezone: true, name: true } } },
   });
   if (!campaign || campaign.status !== "sending") return finish();
   if (!inSendWindow(now, campaign.tenant.timezone || "Asia/Jerusalem", campaignSendWindow(campaign.sendWindow))) return finish();
@@ -1065,6 +1116,9 @@ export async function sendCampaignChunk(tenantId: string, campaignId: string, li
     })),
     now,
   );
+  const specs = parseParamSpecs(campaign.params);
+  const whoByKey = await paramWhoBySend(tenantId, rows);
+  const biz = campaign.tenant.name;
   const dryRun = !zernioConfigured() && !isProductionRuntime();
 
   for (let i = 0; i < rows.length; i++) {
@@ -1072,33 +1126,42 @@ export async function sendCampaignChunk(tenantId: string, campaignId: string, li
     if (live?.status !== "sending") break;
     const rowStarted = Date.now();
     const row = rows[i];
-    const reason = skipReasonFor(states[i], now);
+    const params = liveParamsForRow(row, specs, biz, whoByKey);
+    const reason = skipReasonFor(states[i], now) ?? (params ? null : "missing_param");
     if (reason) {
-      await prisma.campaignSend.updateMany({ where: { id: row.id, status: "queued" }, data: { status: "skipped", skipReason: reason } });
+      await prisma.campaignSend.updateMany({
+        where: { id: row.id, tenantId, status: "queued" },
+        data: { status: "skipped", skipReason: reason },
+      });
       result.skipped += 1;
       result.rows += 1;
       result.processMs += Date.now() - rowStarted;
     } else {
       const claimed = await prisma.campaignSend.updateMany({
-        where: { id: row.id, status: "queued" },
+        where: { id: row.id, tenantId, status: "queued" },
         data: { status: "sending" },
       });
       if (claimed.count !== 0) {
         result.attempted += 1;
         result.rows += 1;
         try {
-          const params = Array.isArray(row.params) ? (row.params as string[]) : [];
           const res = dryRun
             ? { conversationId: "dry-run" }
             : await sendWhatsAppTemplate({
                 accountId: campaign.template.accountId,
                 phone: row.phone,
                 template: { name: campaign.template.name, language: campaign.template.language },
-                params,
+                params: params!,
               });
-          await prisma.campaignSend.update({
-            where: { id: row.id },
-            data: { status: "sent", sentAt: new Date(), providerConversationId: res.conversationId, error: dryRun ? "dry_run" : "" },
+          await prisma.campaignSend.updateMany({
+            where: { id: row.id, tenantId },
+            data: {
+              status: "sent",
+              sentAt: new Date(),
+              providerConversationId: res.conversationId,
+              error: dryRun ? "dry_run" : "",
+              params: params!,
+            },
           });
           result.sent += 1;
           if (!dryRun) {
@@ -1110,7 +1173,10 @@ export async function sendCampaignChunk(tenantId: string, campaignId: string, li
           }
         } catch (err) {
           const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
-          await prisma.campaignSend.update({ where: { id: row.id }, data: { status: "failed", error: message } });
+          await prisma.campaignSend.updateMany({
+            where: { id: row.id, tenantId },
+            data: { status: "failed", error: message, params: params! },
+          });
           result.failed += 1;
         }
         result.processMs += Date.now() - rowStarted;
@@ -1128,7 +1194,7 @@ export async function sendCampaignChunk(tenantId: string, campaignId: string, li
 /** One reminder per person, after the opener, inside the same budget. A suppression that landed since the opener stops it. */
 async function sendDueReminders(
   tenantId: string,
-  campaign: { id: string; followUps: unknown; template: { accountId: string } },
+  campaign: { id: string; followUps: unknown; params: unknown; template: { accountId: string }; tenant: { name: string } },
   limit: number,
   now: Date,
   dryRun: boolean,
@@ -1145,6 +1211,9 @@ async function sendDueReminders(
     orderBy: { sentAt: "asc" },
     take: limit,
   })) as ClockRow[];
+  const specs = parseParamSpecs(campaign.params);
+  const whoByKey = await paramWhoBySend(tenantId, rows);
+  const biz = campaign.tenant.name;
   let used = 0;
   for (const row of rows) {
     if (used >= limit) break;
@@ -1154,6 +1223,8 @@ async function sendDueReminders(
       await prisma.campaignSend.updateMany({ where: { id: row.id, tenantId, startedAt: null }, data: { startedAt: now } });
       continue;
     }
+    const params = liveParamsForRow(row, specs, biz, whoByKey);
+    if (!params) continue;
     const claimed = await prisma.campaignSend.updateMany({
       where: { id: row.id, tenantId, status: "sent", reminderClaimedAt: null, reminderSentAt: null, startedAt: null },
       data: { reminderClaimedAt: now },
@@ -1163,7 +1234,6 @@ async function sendDueReminders(
     result.attempted += 1;
     result.rows += 1;
     try {
-      const params = Array.isArray(row.params) ? (row.params as string[]) : [];
       const res = dryRun
         ? { conversationId: "dry-run" }
         : await sendWhatsAppTemplate({
@@ -1172,14 +1242,17 @@ async function sendDueReminders(
             template: { name: template.name, language: template.language },
             params,
           });
-      await prisma.campaignSend.update({
-        where: { id: row.id },
-        data: { reminderSentAt: new Date(), providerConversationId: res.conversationId },
+      await prisma.campaignSend.updateMany({
+        where: { id: row.id, tenantId },
+        data: { reminderSentAt: new Date(), providerConversationId: res.conversationId, params },
       });
       result.sent += 1;
     } catch (err) {
       const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
-      await prisma.campaignSend.update({ where: { id: row.id }, data: { status: "unknown", error: message } });
+      await prisma.campaignSend.updateMany({
+        where: { id: row.id, tenantId },
+        data: { status: "unknown", error: message },
+      });
       result.failed += 1;
     }
   }

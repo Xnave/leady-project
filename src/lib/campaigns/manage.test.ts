@@ -9,15 +9,19 @@ const campaignRow = {
   status: "draft",
   scheduledAt: null as Date | null,
   materializedAt: null as Date | null,
+  confirmedAt: null as Date | null,
+  confirmedBy: "",
+  waitReason: "",
   batchStartAt: 0,
-  audience: { kind: "leads", leadIds: ["l1"] },
-  params: [{ source: "first_name", value: "", fallback: "שלום" }],
+  audience: { kind: "leads", leadIds: ["l1"] } as unknown,
+  params: [{ source: "first_name", value: "", fallback: "שלום" }] as unknown,
   template: { status: "APPROVED", body: "היי {{1}}", category: "MARKETING" },
   tenant: { name: "Biz" },
 };
 const declarations: Record<string, unknown>[] = [];
 const updates: Record<string, unknown>[] = [];
-const sends: unknown[] = [];
+const sends: { phone?: string; status?: string }[] = [];
+const deleted: Record<string, unknown>[] = [];
 const order: string[] = [];
 let enabled = true;
 let freezeResult: "audience_too_large" | null = null;
@@ -43,20 +47,36 @@ vi.mock("@/lib/db", () => {
       order.push("decl");
       declarations.push(a.data);
     },
+    upsert: async (a: { create: Record<string, unknown>; update: Record<string, unknown> }) => {
+      order.push("decl");
+      declarations.push({ ...a.create });
+    },
   };
   const campaignSend = {
-    createMany: async (a: { data: unknown[] }) => {
+    createMany: async (a: { data: { phone?: string; status?: string }[] }) => {
       sends.push(...a.data);
       return { count: a.data.length };
     },
-    count: async () => 9,
+    count: async () => sends.length,
+    deleteMany: async (a: { where: Record<string, unknown> }) => {
+      deleted.push(a.where);
+      const before = sends.length;
+      for (let i = sends.length - 1; i >= 0; i--) {
+        if (sends[i].status === "queued" || sends[i].status === "skipped") sends.splice(i, 1);
+      }
+      return { count: before - sends.length };
+    },
   };
   const clientSource = {
     count: async ({ where }: { where: { id: string; tenantId: string } }) => (where.tenantId === "t1" && where.id === "src-1" ? 1 : 0),
   };
   const whatsAppTemplate = {
     findFirst: async ({ where }: { where: { id: string; tenantId: string } }) =>
-      where.id === "tpl" && where.tenantId === "t1" ? { id: "tpl", status: "APPROVED", body: "היי {{1}}" } : null,
+      where.id === "tpl" && where.tenantId === "t1"
+        ? { id: "tpl", status: "APPROVED", body: "היי {{1}}" }
+        : where.id === "tpl2" && where.tenantId === "t1"
+          ? { id: "tpl2", status: "APPROVED", body: "היי {{1}}" }
+          : null,
   };
   return {
     prisma: {
@@ -87,14 +107,28 @@ vi.mock("./engine", () => ({
 const { actOnCampaign, campaignInputSchema, confirmCampaign, updateCampaign } = await import("./manage");
 const actor = { actorUserId: "owner@x", actorLabel: "owner@x" };
 
+const draftBody = {
+  name: "Refinance",
+  templateId: "tpl",
+  audience: { kind: "leads", leadIds: ["l1"] },
+  params: [{ source: "first_name", value: "", fallback: "שלום" }],
+};
+
 beforeEach(() => {
   campaignRow.status = "draft";
   campaignRow.name = "Refinance";
+  campaignRow.templateId = "tpl";
   campaignRow.materializedAt = null;
+  campaignRow.confirmedAt = null;
+  campaignRow.confirmedBy = "";
+  campaignRow.waitReason = "";
   campaignRow.batchStartAt = 0;
+  campaignRow.audience = { kind: "leads", leadIds: ["l1"] };
+  campaignRow.params = [{ source: "first_name", value: "", fallback: "שלום" }];
   declarations.length = 0;
   updates.length = 0;
   sends.length = 0;
+  deleted.length = 0;
   order.length = 0;
   enabled = true;
   freezeResult = null;
@@ -157,15 +191,20 @@ describe("confirmCampaign", () => {
 
   it("does not change a campaign that left draft during the save", async () => {
     stealDraft = true;
-    const res = await updateCampaign("t1", "c1", {
-      name: "Changed",
-      templateId: "tpl",
-      audience: { kind: "leads", leadIds: ["l1"] },
-      params: [{ source: "first_name", value: "", fallback: "שלום" }],
-    });
+    const res = await updateCampaign("t1", "c1", draftBody);
     expect(res).toEqual({ error: "not_draft" });
     expect(campaignRow.name).toBe("Refinance");
     expect(campaignRow.status).toBe("scheduled");
+  });
+
+  it("upserts the declaration on a second confirm after demotion", async () => {
+    await confirmCampaign("t1", "c1", actor, { declarationAccepted: true, declarationVersion: DECLARATION_VERSION, language: "he" });
+    campaignRow.status = "draft";
+    campaignRow.materializedAt = null;
+    const res = await confirmCampaign("t1", "c1", actor, { declarationAccepted: true, declarationVersion: DECLARATION_VERSION, language: "en" });
+    expect(res).toMatchObject({ ok: true });
+    expect(declarations).toHaveLength(2);
+    expect(declarations[1]).toMatchObject({ language: "en", recipientCount: 1 });
   });
 });
 
@@ -215,6 +254,63 @@ describe("updateCampaign audience", () => {
     expect(await updateCampaign("t1", "c1", { ...base, audience: { ...clients, sourceId: "other" } })).toEqual({ error: "invalid" });
     campaignRow.status = "draft";
     expect(await updateCampaign("t1", "c1", { ...base, audience: { ...clients, sourceId: "all" } })).toEqual({ ok: true });
+  });
+});
+
+describe("updateCampaign reconfirm", () => {
+  beforeEach(() => {
+    campaignRow.status = "scheduled";
+    campaignRow.materializedAt = new Date("2026-11-01T00:00:00Z");
+    campaignRow.confirmedAt = new Date("2026-11-01T00:00:00Z");
+    campaignRow.confirmedBy = "owner@x";
+    campaignRow.waitReason = "waiting_for_clients";
+    sends.push(
+      { phone: "972501111111", status: "queued" },
+      { phone: "972502222222", status: "skipped" },
+      { phone: "972503333333", status: "sent" },
+    );
+  });
+
+  it("keeps schedule and freeze when only sendGapMs changes", async () => {
+    const res = await updateCampaign("t1", "c1", { ...draftBody, sendGapMs: 45_000 });
+    expect(res).toEqual({ ok: true });
+    expect(campaignRow.status).toBe("scheduled");
+    expect(campaignRow.materializedAt).toBeInstanceOf(Date);
+    expect(campaignRow.waitReason).toBe("waiting_for_clients");
+    expect(deleted).toHaveLength(0);
+    expect(sends).toHaveLength(3);
+  });
+
+  it("demotes to draft and clears queued rows when audience changes", async () => {
+    const res = await updateCampaign("t1", "c1", {
+      ...draftBody,
+      audience: { kind: "leads", leadIds: ["l1", "l2"] },
+    });
+    expect(res).toEqual({ ok: true, needsReconfirm: true });
+    expect(campaignRow.status).toBe("draft");
+    expect(campaignRow.materializedAt).toBeNull();
+    expect(campaignRow.confirmedAt).toBeNull();
+    expect(campaignRow.confirmedBy).toBe("");
+    expect(campaignRow.waitReason).toBe("");
+    expect(deleted).toHaveLength(1);
+    expect(sends).toEqual([{ phone: "972503333333", status: "sent" }]);
+  });
+
+  it("keeps freeze when params or template change", async () => {
+    expect(
+      await updateCampaign("t1", "c1", {
+        ...draftBody,
+        params: [{ source: "first_name", value: "", fallback: "Hi" }],
+      }),
+    ).toEqual({ ok: true });
+    expect(campaignRow.status).toBe("scheduled");
+    expect(campaignRow.materializedAt).toBeInstanceOf(Date);
+    expect(deleted).toHaveLength(0);
+
+    expect(await updateCampaign("t1", "c1", { ...draftBody, templateId: "tpl2", name: "Refinance" })).toEqual({ ok: true });
+    expect(campaignRow.status).toBe("scheduled");
+    expect(campaignRow.materializedAt).toBeInstanceOf(Date);
+    expect(sends).toHaveLength(3);
   });
 });
 

@@ -1114,6 +1114,7 @@ export type UiCopy = {
         save: string;
         saving: string;
         saved: string;
+        needsReconfirm: string;
       };
       confirm: {
         title: string;

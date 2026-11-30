@@ -136,6 +136,13 @@ function data(input: CampaignInput) {
   };
 }
 
+/** Audience changed after a freeze → owner must confirm again. Template/params recompute at send. */
+function audienceChanged(current: { audience: unknown }, input: CampaignInput): boolean {
+  const audience = audienceSchema.safeParse(current.audience);
+  if (!audience.success) return true;
+  return JSON.stringify(audience.data) !== JSON.stringify(input.audience);
+}
+
 export async function createCampaign(
   tenantId: string,
   actor: Actor,
@@ -153,10 +160,17 @@ export async function createCampaign(
   return { id: row.id };
 }
 
-export async function updateCampaign(tenantId: string, id: string, raw: unknown): Promise<{ ok: true } | { error: CampaignError; detail?: string }> {
+export async function updateCampaign(
+  tenantId: string,
+  id: string,
+  raw: unknown,
+): Promise<{ ok: true; needsReconfirm?: true } | { error: CampaignError; detail?: string }> {
   const denied = await gate(tenantId);
   if (denied) return { error: denied };
-  const current = await prisma.campaign.findFirst({ where: { id, tenantId }, select: { status: true } });
+  const current = await prisma.campaign.findFirst({
+    where: { id, tenantId },
+    select: { status: true, audience: true, materializedAt: true },
+  });
   if (!current) return { error: "not_found" };
   if (!["draft", "paused", "scheduled", "sending"].includes(current.status)) return { error: "not_draft" };
   const parsed = campaignInputSchema.safeParse(raw);
@@ -165,9 +179,34 @@ export async function updateCampaign(tenantId: string, id: string, raw: unknown)
   if (bad) return { error: bad };
   const badAudience = await checkAudience(tenantId, parsed.data);
   if (badAudience) return { error: badAudience };
-  const res = await prisma.campaign.updateMany({ where: { id, tenantId, status: current.status }, data: data(parsed.data) });
-  if (res.count === 0) return { error: "not_draft" };
-  return { ok: true };
+
+  const invalidate = Boolean(current.materializedAt) && audienceChanged(current, parsed.data);
+  if (!invalidate) {
+    const res = await prisma.campaign.updateMany({ where: { id, tenantId, status: current.status }, data: data(parsed.data) });
+    if (res.count === 0) return { error: "not_draft" };
+    return { ok: true };
+  }
+
+  const cleared = await prisma.$transaction(async (tx) => {
+    const res = await tx.campaign.updateMany({
+      where: { id, tenantId, status: current.status },
+      data: {
+        ...data(parsed.data),
+        status: "draft",
+        materializedAt: null,
+        confirmedAt: null,
+        confirmedBy: "",
+        waitReason: "",
+      },
+    });
+    if (res.count === 0) return false;
+    await tx.campaignSend.deleteMany({
+      where: { campaignId: id, tenantId, status: { in: ["queued", "skipped"] } },
+    });
+    return true;
+  });
+  if (!cleared) return { error: "not_draft" };
+  return { ok: true, needsReconfirm: true };
 }
 
 export async function previewFor(tenantId: string, id: string): Promise<Preview | { error: CampaignError | "bad_audience" }> {
@@ -272,26 +311,27 @@ export async function confirmCampaign(
 
   const scheduledAt = campaign.scheduledAt && campaign.scheduledAt > now ? campaign.scheduledAt : now;
   const confirmed = await prisma.$transaction(
-    async (tx) => {
+    async (tx): Promise<CampaignError | null> => {
       const frozen = await freezeAudience(tx, campaign, now);
-      if (frozen === "audience_too_large") return "audience_too_large" as const;
-      if (frozen) return "invalid" as const;
+      if (frozen === "audience_too_large") return "audience_too_large";
+      if (frozen) return "invalid";
       const updated = await tx.campaign.updateMany({
         where: { id, tenantId, status: "draft" },
-        data: { status: "scheduled", scheduledAt, confirmedAt: now, confirmedBy: actor.actorLabel, materializedAt: now },
+        data: { status: "scheduled", scheduledAt, confirmedAt: now, confirmedBy: actor.actorLabel, materializedAt: now, waitReason: "" },
       });
-      if (updated.count === 0) return "not_draft" as const;
-      await tx.ownerDeclaration.create({
-        data: {
-          tenantId,
-          campaignId: id,
-          actorUserId: actor.actorUserId,
-          actorLabel: actor.actorLabel,
-          textVersion: DECLARATION_VERSION,
-          text: declarationText(lang),
-          language: lang,
-          recipientCount: preview.eligible,
-        },
+      if (updated.count === 0) return "not_draft";
+      const declaration = {
+        actorUserId: actor.actorUserId,
+        actorLabel: actor.actorLabel,
+        textVersion: DECLARATION_VERSION,
+        text: declarationText(lang),
+        language: lang,
+        recipientCount: preview.eligible,
+      };
+      await tx.ownerDeclaration.upsert({
+        where: { campaignId: id },
+        create: { tenantId, campaignId: id, ...declaration },
+        update: declaration,
       });
       return null;
     },

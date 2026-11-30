@@ -1483,6 +1483,7 @@ export const he: UiCopy = {
         save: "שמירה",
         saving: "שומר…",
         saved: "נשמר",
+        needsReconfirm: "הקהל השתנה — צריך לאשר שוב לפני שליחה",
       },
       confirm: {
         title: "אישור ותזמון",

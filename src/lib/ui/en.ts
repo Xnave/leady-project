@@ -1483,6 +1483,7 @@ export const en: UiCopy = {
         save: "Save",
         saving: "Saving…",
         saved: "Saved",
+        needsReconfirm: "Audience changed — confirm again before sending",
       },
       confirm: {
         title: "Confirm and schedule",

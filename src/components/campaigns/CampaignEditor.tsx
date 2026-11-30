@@ -436,7 +436,12 @@ export function CampaignEditor({
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body()),
       });
-      const out = (await res.json().catch(() => ({}))) as { id?: string; error?: string; detail?: string };
+      const out = (await res.json().catch(() => ({}))) as {
+        id?: string;
+        error?: string;
+        detail?: string;
+        needsReconfirm?: boolean;
+      };
       if (!res.ok) {
         setMessage({ ok: false, text: errorText(out.error) + (out.detail ? ` (${out.detail})` : "") });
         return null;
@@ -444,8 +449,12 @@ export function CampaignEditor({
       const savedId = id || out.id || "";
       setDirty(false);
       setMessage(null);
-      setToast(f.saved);
-      if (!id && savedId) {
+      setToast(out.needsReconfirm ? f.needsReconfirm : f.saved);
+      if (out.needsReconfirm) {
+        setPreview(null);
+        setDeclared(false);
+        router.refresh();
+      } else if (!id && savedId) {
         setId(savedId);
         router.replace(`/campaigns/${encodeURIComponent(savedId)}`);
       }
