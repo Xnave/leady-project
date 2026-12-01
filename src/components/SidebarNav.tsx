@@ -8,7 +8,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { PlanMeter } from "@/components/shell/PlanMeter";
 import type { NavCounts } from "@/lib/nav-counts";
 import type { PlanUsage } from "@/lib/plan-usage";
-import type { UiCopy, UiLang, UiTheme } from "@/lib/ui";
+import type { UiCopy } from "@/lib/ui";
 
 type NavKey = keyof UiCopy["nav"];
 type NavGroupId = "workspace" | "automation" | "manage";
@@ -58,47 +58,10 @@ const ICONS: Partial<Record<NavKey, ReactNode>> = {
   documents: <Icon d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4" />,
 };
 
-const THEME_OPTIONS: { id: UiTheme; key: "system" | "light" | "dark" | "warm"; icon: ReactNode }[] = [
-  {
-    id: "system",
-    key: "system",
-    icon: <Icon d="M3 5h18v11H3zM8 20h8M12 16v4" />,
-  },
-  {
-    id: "light",
-    key: "light",
-    icon: (
-      <Icon d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-    ),
-  },
-  {
-    id: "dark",
-    key: "dark",
-    icon: <Icon d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" />,
-  },
-  {
-    id: "warm",
-    key: "warm",
-    icon: (
-      <Icon d="M17 8.5A5.5 5.5 0 0 0 8.8 6.1 4.5 4.5 0 0 0 6 14.5h10.5a3.5 3.5 0 0 0 .5-7z" />
-    ),
-  },
-];
-
-function tenantInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "Z";
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
-  return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
-}
-
 export function SidebarNav({
   ui,
   admin,
   counts,
-  tenantName,
-  lang,
-  theme,
   showTeam = false,
   showSettings = false,
   showClients = false,
@@ -109,9 +72,6 @@ export function SidebarNav({
   ui: UiCopy;
   admin: boolean;
   counts: NavCounts | null;
-  tenantName?: string | null;
-  lang: UiLang;
-  theme: UiTheme;
   showTeam?: boolean;
   /** Setup + Channels: tenant owner/admin or platform admin. */
   showSettings?: boolean;
@@ -178,17 +138,6 @@ export function SidebarNav({
           <BrandMark id="sidebar" size={28} />
           {ui.product}
         </Link>
-        {tenantName ? (
-          <div className="workspace-card" aria-label={tenantName}>
-            <span className="workspace-avatar" aria-hidden="true">
-              {tenantInitials(tenantName)}
-            </span>
-            <span className="workspace-copy">
-              <strong>{tenantName}</strong>
-              <small>{ui.home.tenantLabel}</small>
-            </span>
-          </div>
-        ) : null}
         <nav className="sidebar-nav">
           {GROUP_ORDER.map((group) => {
             const items = ownerItems.filter((item) => item.group === group);
@@ -212,35 +161,6 @@ export function SidebarNav({
           {showAccount ? (
             <AccountMenu accountLabel={ui.common.account} signOutLabel={ui.common.signOut} legalLabel={ui.legal.card.title} />
           ) : null}
-          <div className="sidebar-footer">
-            <span className="lang-toggle-label">{ui.langToggle.uiLanguage}</span>
-            <form action="/api/ui/lang" method="post" className="lang-toggle">
-              <button type="submit" name="lang" value="he" className={lang === "he" ? "active" : ""}>
-                {ui.langToggle.he}
-              </button>
-              <button type="submit" name="lang" value="en" className={lang === "en" ? "active" : ""}>
-                {ui.langToggle.en}
-              </button>
-            </form>
-
-            <span className="lang-toggle-label">{ui.themeToggle.appearance}</span>
-            <form action="/api/ui/theme" method="post" className="lang-toggle theme-toggle">
-              {THEME_OPTIONS.map((option) => (
-                <button
-                  key={option.id}
-                  type="submit"
-                  name="theme"
-                  value={option.id}
-                  className={theme === option.id ? "active" : ""}
-                  aria-pressed={theme === option.id}
-                  aria-label={ui.themeToggle[option.key]}
-                  title={ui.themeToggle[option.key]}
-                >
-                  {option.icon}
-                </button>
-              ))}
-            </form>
-          </div>
         </div>
       </aside>
     </>

@@ -28,7 +28,7 @@ export const en: UiCopy = {
     usage: "{used} of {limit} messages",
   },
   actingAs: "Acting as {name}",
-  stopActing: "Stop acting as tenant",
+  stopActing: "Disconnect from tenant",
   admin: {
     tenantsTab: "Tenants",
     demosTab: "Demos",

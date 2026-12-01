@@ -1,18 +1,17 @@
 import { EnsureActiveOrg } from "@/components/EnsureActiveOrg";
 import { SidebarNav } from "@/components/SidebarNav";
-import { absTime } from "@/components/crm/format";
+import { TopBar } from "@/components/shell/TopBar";
 import { campaignsEnabled } from "@/lib/campaigns/store";
 import { adminBypass, impersonatedTenantId, isAdminSession } from "@/lib/admin";
 import { isClerkConfigured } from "@/lib/clerk";
 import { getUiLang, getUiTheme } from "@/lib/cookies";
-import { prisma } from "@/lib/db";
 import { getNavCounts } from "@/lib/nav-counts";
 import { hasClientsScreen } from "@/lib/documents/clients-nav";
 import { loadPlanUsage, type PlanUsage } from "@/lib/plan-usage";
 import { canManageTeamNav } from "@/lib/team";
 import { getTenantShell, requireTenantId } from "@/lib/tenant";
 import { canManageTenant } from "@/lib/tenant-role";
-import { actingAsLabel, fillUi, uiCopy, type UiCopy, type UiLang } from "@/lib/ui";
+import { uiCopy } from "@/lib/ui";
 
 export async function AppShell({ children }: { children: React.ReactNode }) {
   const lang = await getUiLang();
@@ -20,8 +19,6 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
   const ui = uiCopy(lang);
   const admin = await isAdminSession();
   const actingId = await impersonatedTenantId();
-  const acting = actingId ? await getTenantShell(actingId) : null;
-  const actingDemo = actingId ? await loadActingDemo(actingId, ui, lang) : null;
   const clerkOn = isClerkConfigured();
 
   let counts = null;
@@ -60,9 +57,6 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
         ui={ui}
         admin={admin}
         counts={counts}
-        tenantName={tenantName}
-        lang={lang}
-        theme={theme}
         showTeam={showTeam}
         showSettings={showSettings}
         showClients={showClients}
@@ -71,36 +65,15 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
         planUsage={planUsage}
       />
       <div className="app-main">
-        {acting ? (
-          <header className="topbar">
-            <form action="/api/admin/impersonate" method="post" className="acting-chip">
-              <span>
-                {actingAsLabel(ui, acting.name)}
-                {actingDemo ? <span className="acting-demo"> · {actingDemo}</span> : null}
-              </span>
-              <button type="submit" className="btn-ghost" name="clear" value="1">
-                {ui.stopActing}
-              </button>
-            </form>
-          </header>
-        ) : null}
+        <TopBar
+          ui={ui}
+          lang={lang}
+          theme={theme}
+          tenantName={tenantName}
+          isActing={Boolean(actingId)}
+        />
         <main className="main">{children}</main>
       </div>
     </div>
   );
-}
-
-async function loadActingDemo(tenantId: string, ui: UiCopy, lang: UiLang): Promise<string | null> {
-  const demo = await prisma.rapidDemo.findUnique({
-    where: { tenantId },
-    select: { code: true, websiteHost: true, expiresAt: true },
-  });
-  if (!demo) return null;
-  const parts = [demo.code];
-  const site = demo.websiteHost.trim();
-  if (site) parts.push(site);
-  if (demo.expiresAt) {
-    parts.push(fillUi(ui.admin.actingExpires, { when: absTime(demo.expiresAt.toISOString(), lang) }));
-  }
-  return parts.join(" · ");
 }

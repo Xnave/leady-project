@@ -28,7 +28,7 @@ export const he: UiCopy = {
     usage: "{used} מתוך {limit} הודעות",
   },
   actingAs: "מחובר כ־{name}",
-  stopActing: "חזרה לאדמין",
+  stopActing: "ניתוק מהעסק",
   admin: {
     tenantsTab: "דיירים",
     demosTab: "דמואים",

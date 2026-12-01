@@ -99,7 +99,7 @@
 
   /* Chrome */
   --sidebar-w: 248px;
-  --topbar-h: 48px;
+  --topbar-h: 56px;
 
   /* Elevation */
   --shadow-sm: 0 1px 2px rgba(11, 20, 26, 0.06);
@@ -516,48 +516,6 @@ samp {
   white-space: nowrap;
 }
 
-.workspace-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 2px 10px 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-elevated);
-  min-width: 0;
-}
-.workspace-avatar {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: var(--fs-2xs);
-  font-weight: 700;
-  flex-shrink: 0;
-}
-.workspace-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.workspace-copy strong {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.workspace-copy small {
-  font-size: var(--fs-2xs);
-  color: var(--muted);
-}
-
 .sidebar-nav {
   display: flex;
   flex-direction: column;
@@ -709,14 +667,6 @@ samp {
   color: var(--muted);
 }
 
-.sidebar-footer {
-  padding: 10px 0 0;
-  border-top: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex-shrink: 0;
-}
 .clerk-chrome {
   display: flex;
   align-items: center;
@@ -726,7 +676,7 @@ samp {
 }
 .sidebar-account {
   position: relative;
-  margin: 6px 10px 4px;
+  margin: 0;
 }
 .sidebar-account-trigger {
   display: flex;
@@ -943,16 +893,73 @@ samp {
   min-height: var(--topbar-h);
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 12px;
-  padding: 6px 22px;
+  padding: 0 22px;
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--card) 82%, transparent);
+  background: color-mix(in srgb, var(--card) 92%, transparent);
   backdrop-filter: blur(14px) saturate(1.4);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
   position: sticky;
   top: 0;
   z-index: 20;
+}
+.topbar-start {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+.topbar-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.topbar-crumb-sep {
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+.topbar-crumb strong {
+  color: var(--text);
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.topbar-disconnect {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .topbar-crumb > span:first-child,
+  .topbar-crumb-sep { display: none; }
+}
+.topbar-seg {
+  flex: 0 0 auto;
+}
+.topbar-seg.lang-toggle button {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  min-height: 30px;
+  font-size: 11px;
+}
+.topbar .theme-toggle button {
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
 }
 
 .acting-chip {
