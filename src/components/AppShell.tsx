@@ -8,6 +8,7 @@ import { getUiLang, getUiTheme } from "@/lib/cookies";
 import { prisma } from "@/lib/db";
 import { getNavCounts } from "@/lib/nav-counts";
 import { hasClientsScreen } from "@/lib/documents/clients-nav";
+import { loadPlanUsage, type PlanUsage } from "@/lib/plan-usage";
 import { canManageTeamNav } from "@/lib/team";
 import { getTenantShell, requireTenantId } from "@/lib/tenant";
 import { canManageTenant } from "@/lib/tenant-role";
@@ -29,15 +30,17 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
   let showSettings = false;
   let showClients = false;
   let showCampaigns = false;
+  let planUsage: PlanUsage | null = null;
   try {
     const tenantId = await requireTenantId();
-    const [nav, shell, team, manager, clients, campaigns] = await Promise.all([
+    const [nav, shell, team, manager, clients, campaigns, usage] = await Promise.all([
       getNavCounts(tenantId),
       getTenantShell(tenantId),
       canManageTeamNav(tenantId),
       canManageTenant(),
       hasClientsScreen(tenantId),
       campaignsEnabled(tenantId),
+      loadPlanUsage(tenantId),
     ]);
     counts = nav;
     tenantName = shell?.name ?? null;
@@ -45,6 +48,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
     showSettings = manager;
     showClients = manager && clients;
     showCampaigns = manager && campaigns;
+    planUsage = usage;
   } catch {
     counts = null;
   }
@@ -64,6 +68,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
         showClients={showClients}
         showCampaigns={showCampaigns}
         showAccount={clerkOn}
+        planUsage={planUsage}
       />
       <div className="app-main">
         {acting ? (

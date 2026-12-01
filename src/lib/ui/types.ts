@@ -1,6 +1,6 @@
 export type UiLang = "he" | "en";
 
-export type UiTheme = "system" | "light" | "dark";
+export type UiTheme = "system" | "light" | "dark" | "warm";
 
 export type LeadStatusId = "new" | "open" | "in_progress" | "won" | "lost";
 
@@ -70,7 +70,9 @@ export type UiCopy = {
     campaigns: string;
   };
   langToggle: { he: string; en: string; uiLanguage: string };
-  themeToggle: { appearance: string; system: string; light: string; dark: string };
+  themeToggle: { appearance: string; system: string; light: string; dark: string; warm: string };
+  navGroups: { workspace: string; automation: string; manage: string };
+  plan: { title: string; active: string; blurb: string; usage: string };
   actingAs: string;
   stopActing: string;
   admin: {
@@ -219,14 +221,56 @@ export type UiCopy = {
     pipelineTitle: string;
     pipelineEmpty: string;
     weekTitle: string;
+    metricNeeds: string;
+    metricNeedsNote: string;
     metricNewLeads: string;
     metricAgentReplies: string;
+    metricActive: string;
+    metricActiveNote: string;
     metricHandoffs: string;
+    metricPeriodWeek: string;
+    attentionTitle: string;
+    clientsNeedsBadge: string;
+    clientsNeedsDetail: string;
+    activityTitle: string;
+    activityTitleMonth: string;
+    activityKicker: string;
+    activityPeriodWeek: string;
+    activityPeriodMonth: string;
+    activityInProgress: string;
+    activityInProgressHint: string;
+    activityAxisLeads: string;
+    activityCurrentWeek: string;
+    activityPriorWeek: string;
+    activityCurrentMonth: string;
+    activityPriorMonth: string;
+    activityNew: string;
+    activityWon: string;
     recentTitle: string;
     recentEmpty: string;
     tryChat: string;
     youWrote: string;
     agentWrote: string;
+    agentTitle: string;
+    agentBlurb: string;
+    agentBlurbPaused: string;
+    agentActive: string;
+    agentPaused: string;
+    agentChannelsLive: string;
+    agentChannelsOff: string;
+    agentChannelConnected: string;
+    agentConnectWhatsApp: string;
+    agentConnectInstagram: string;
+    agentConnectMessenger: string;
+    agentPersonaStyle: string;
+    agentPersonaName: string;
+    agentPersonaGender: string;
+    agentPersonaTone: string;
+    agentPersonaLength: string;
+    agentManage: string;
+    agentTry: string;
+    agentStatReplies: string;
+    agentStatNeeds: string;
   };
   common: {
     save: string;
