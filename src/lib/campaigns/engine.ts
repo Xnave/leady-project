@@ -1258,7 +1258,7 @@ async function sendDueReminders(
   }
 }
 
-/** After a run: done when nothing is queued; paused when the batch is used up. */
+/** After a run: waiting_for_clients when the source still feeds; done when the audience is frozen; paused when the batch is used up. */
 export async function finishCampaignRun(tenantId: string, campaignId: string): Promise<string> {
   const campaign = await prisma.campaign.findFirst({ where: { id: campaignId, tenantId } });
   if (!campaign || campaign.status !== "sending") return campaign?.status ?? "gone";
@@ -1278,6 +1278,14 @@ export async function finishCampaignRun(tenantId: string, campaignId: string): P
       }
       return "scheduled";
     }
+    const audience = parseAudience(campaign.audience);
+    if (audience && followsSource(audience)) {
+      if (!(await markRunnable(tenantId, campaignId, { status: "scheduled", waitReason: "waiting_for_clients" }))) {
+        const current = await prisma.campaign.findFirst({ where: { id: campaignId, tenantId }, select: { status: true } });
+        return current?.status ?? "gone";
+      }
+      return "scheduled";
+    }
     if (!(await markRunnable(tenantId, campaignId, { status: "done", waitReason: "" }))) {
       const current = await prisma.campaign.findFirst({ where: { id: campaignId, tenantId }, select: { status: true } });
       return current?.status ?? "gone";
@@ -1288,6 +1296,27 @@ export async function finishCampaignRun(tenantId: string, campaignId: string): P
     return (await pause(tenantId, campaignId, "batch_done")) ? "paused" : (campaign.status ?? "gone");
   }
   return "sending";
+}
+
+/**
+ * Revive following-source campaigns that were incorrectly marked done after the queue drained.
+ * Sync calls this when it inserts contacts so the existing waiting_for_clients kick picks them up.
+ */
+export async function reopenDoneFollowingCampaigns(tenantId: string): Promise<number> {
+  const rows = await prisma.campaign.findMany({
+    where: { tenantId, status: "done" },
+    select: { id: true, audience: true },
+  });
+  const ids = rows.filter((r) => {
+    const audience = parseAudience(r.audience);
+    return audience != null && followsSource(audience);
+  }).map((r) => r.id);
+  if (!ids.length) return 0;
+  const res = await prisma.campaign.updateMany({
+    where: { tenantId, id: { in: ids }, status: "done" },
+    data: { status: "scheduled", waitReason: "waiting_for_clients" },
+  });
+  return res.count;
 }
 
 /** Campaigns a wake would run now. A quiet-hours or follow-up wait stays off until that wait is over. */

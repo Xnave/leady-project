@@ -112,6 +112,8 @@ const {
   resolveAudience,
   sendCampaignChunk: sendCampaignChunkRaw,
   freezeAudience,
+  finishCampaignRun,
+  reopenDoneFollowingCampaigns,
 } = await import("./engine");
 const { prisma } = await import("@/lib/db");
 
@@ -480,6 +482,62 @@ describe("prepareCampaignRun", () => {
     });
     expect(await prepareCampaignRun("t1", "c1", NOW)).toEqual({ go: false, reason: "not_runnable" });
     expect(db.campaign[0].status).toBe("canceled");
+  });
+});
+
+describe("finishCampaignRun", () => {
+  it("keeps a following-source campaign scheduled when the queue is empty", async () => {
+    db.campaign[0].audience = { kind: "clients", sourceId: "src-1" };
+    db.campaign[0].status = "sending";
+    db.campaignSend = [{ id: "s0", tenantId: "t1", campaignId: "c1", phone: "972501111111", status: "sent", sentAt: NOW }];
+    expect(await finishCampaignRun("t1", "c1")).toBe("scheduled");
+    expect(db.campaign[0]).toMatchObject({ status: "scheduled", waitReason: "waiting_for_clients" });
+  });
+
+  it("marks a frozen leads campaign done when the queue is empty", async () => {
+    db.campaign[0].audience = { kind: "leads", leadIds: ["x"] };
+    db.campaign[0].status = "sending";
+    db.campaignSend = [];
+    expect(await finishCampaignRun("t1", "c1")).toBe("done");
+    expect(db.campaign[0]).toMatchObject({ status: "done", waitReason: "" });
+  });
+});
+
+describe("reopenDoneFollowingCampaigns", () => {
+  it("reopens done following campaigns and leaves frozen ones alone", async () => {
+    db.campaign = [
+      {
+        id: "follow",
+        tenantId: "t1",
+        templateId: "tpl",
+        status: "done",
+        waitReason: "",
+        audience: { kind: "clients", sourceId: "src-1" },
+      },
+      {
+        id: "frozen",
+        tenantId: "t1",
+        templateId: "tpl",
+        status: "done",
+        waitReason: "",
+        audience: { kind: "leads", leadIds: ["x"] },
+      },
+      {
+        id: "other-tenant",
+        tenantId: "t2",
+        templateId: "tpl",
+        status: "done",
+        waitReason: "",
+        audience: { kind: "clients", sourceId: "src-1" },
+      },
+    ];
+    expect(await reopenDoneFollowingCampaigns("t1")).toBe(1);
+    expect(db.campaign.find((c) => c.id === "follow")).toMatchObject({
+      status: "scheduled",
+      waitReason: "waiting_for_clients",
+    });
+    expect(db.campaign.find((c) => c.id === "frozen")).toMatchObject({ status: "done", waitReason: "" });
+    expect(db.campaign.find((c) => c.id === "other-tenant")).toMatchObject({ status: "done" });
   });
 });
 

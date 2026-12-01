@@ -267,6 +267,8 @@ export const clientSourceSync = inngest.createFunction(
     });
     if (stats.created > 0) {
       const waiting = await step.run("waiting-campaigns", async () => {
+        const { reopenDoneFollowingCampaigns } = await import("@/lib/campaigns/engine");
+        await reopenDoneFollowingCampaigns(tenantId);
         const { prisma: db } = await import("@/lib/db");
         return db.campaign.findMany({
           where: { tenantId, status: "scheduled", waitReason: "waiting_for_clients" },
