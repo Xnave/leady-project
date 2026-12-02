@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { ChannelBadge } from "@/components/ChannelBadge";
 import { MailboxContextPanel } from "@/components/mailbox/MailboxContextPanel";
 import { initials, relTime } from "@/components/crm/format";
@@ -47,6 +47,11 @@ export function MailboxScreen({
   /** On the unread tab, keep the open thread in the list (and unread-looking) until another chat is opened. */
   const [pinnedUnreadId, setPinnedUnreadId] = useState<string | null>(null);
   const [pinnedUnreadRow, setPinnedUnreadRow] = useState<MailboxThread | null>(null);
+  const [pinnedUnreadIndex, setPinnedUnreadIndex] = useState(0);
+  const threadsRef = useRef(threads);
+  threadsRef.current = threads;
+  const pinnedRef = useRef({ id: pinnedUnreadId, row: pinnedUnreadRow, index: pinnedUnreadIndex });
+  pinnedRef.current = { id: pinnedUnreadId, row: pinnedUnreadRow, index: pinnedUnreadIndex };
 
   useEffect(() => {
     setCounts(initialCounts);
@@ -55,20 +60,45 @@ export function MailboxScreen({
 
   useEffect(() => {
     setThreads((prev) => {
-      if (!pinnedUnreadId || initialThreads.some((t) => t.id === pinnedUnreadId)) return initialThreads;
-      const keep = pinnedUnreadRow ?? prev.find((t) => t.id === pinnedUnreadId);
-      if (!keep) return initialThreads;
-      return [{ ...keep, unread: false }, ...initialThreads];
+      const pinId = pinnedRef.current.id;
+      const pinRow = pinnedRef.current.row;
+      const byId = new Map(initialThreads.map((t) => [t.id, t]));
+      if (pinId && pinRow) byId.set(pinId, { ...pinRow, unread: false });
+
+      // Keep the current visual order; only drop rows the server no longer returns (except the pin).
+      const next: MailboxThread[] = [];
+      for (const t of prev) {
+        const fresh = byId.get(t.id);
+        if (fresh) {
+          next.push(fresh);
+          byId.delete(t.id);
+        } else if (t.id === pinId) {
+          next.push({ ...(pinRow ?? t), unread: false });
+          byId.delete(t.id);
+        }
+      }
+      // New unread threads from the server, in server order, appended after existing ones.
+      for (const t of initialThreads) {
+        if (byId.has(t.id)) {
+          next.push(t);
+          byId.delete(t.id);
+        }
+      }
+      // Pin missing from both prev and server: put it back at its original index.
+      if (pinId && pinRow && !next.some((t) => t.id === pinId)) {
+        const i = Math.max(0, Math.min(pinnedRef.current.index, next.length));
+        next.splice(i, 0, { ...pinRow, unread: false });
+      }
+      return next;
     });
-    // pinnedUnreadRow is only a fallback snapshot when the server unread list drops the open thread
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialThreads, pinnedUnreadId]);
+  }, [initialThreads]);
 
   // Leaving the unread tab drops the UI pin.
   useEffect(() => {
     if (tab === "unread") return;
     setPinnedUnreadId(null);
     setPinnedUnreadRow(null);
+    setPinnedUnreadIndex(0);
   }, [tab]);
 
   useEffect(() => {
@@ -88,20 +118,10 @@ export function MailboxScreen({
   }, [qInput, qParam, pathname, router, searchParams]);
 
   const markThreadRead = useCallback(
-    (id: string, pinForUnreadTab = false) => {
-      let wasUnread = false;
-      let row: MailboxThread | undefined;
-      setThreads((prev) => {
-        row = prev.find((t) => t.id === id);
-        if (!row?.unread) return prev;
-        wasUnread = true;
-        return prev.map((t) => (t.id === id ? { ...t, unread: false } : t));
-      });
-      if (!wasUnread) return;
-      if (pinForUnreadTab && row) {
-        setPinnedUnreadId(id);
-        setPinnedUnreadRow({ ...row, unread: false });
-      }
+    (id: string) => {
+      const row = threadsRef.current.find((t) => t.id === id);
+      if (!row?.unread) return;
+      setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, unread: false } : t)));
       setCounts((c) => ({ ...c, unread: Math.max(0, c.unread - 1) }));
       setSelected((s) => (s?.id === id ? { ...s, unread: false } : s));
       void crmApi.setUnread(id, false).then(() => router.refresh());
@@ -109,15 +129,31 @@ export function MailboxScreen({
     [router],
   );
 
+  const pinUnreadRow = useCallback((row: MailboxThread, index: number) => {
+    setPinnedUnreadId(row.id);
+    setPinnedUnreadRow({ ...row, unread: false });
+    setPinnedUnreadIndex(Math.max(0, index));
+  }, []);
+
   const selectLead = useCallback(
     (id: string) => {
-      // Leaving a pinned unread row removes it from the unread list.
-      if (pinnedUnreadId && pinnedUnreadId !== id) {
+      const leaving = pinnedRef.current.id && pinnedRef.current.id !== id ? pinnedRef.current.id : null;
+      const index = threadsRef.current.findIndex((t) => t.id === id);
+      const row = index >= 0 ? threadsRef.current[index] : undefined;
+      const pinNext = tab === "unread" && Boolean(row?.unread);
+
+      if (leaving) {
+        setThreads((prev) => prev.filter((t) => t.id !== leaving || t.unread));
+      }
+
+      if (pinNext && row) pinUnreadRow(row, index);
+      else if (leaving) {
         setPinnedUnreadId(null);
         setPinnedUnreadRow(null);
+        setPinnedUnreadIndex(0);
       }
-      const wasUnread = threads.some((t) => t.id === id && t.unread);
-      markThreadRead(id, tab === "unread" && wasUnread);
+
+      markThreadRead(id);
       const next = new URLSearchParams(searchParams.toString());
       next.set("leadId", id);
       startTransition(() => router.replace(`${pathname}?${next.toString()}`));
@@ -129,15 +165,19 @@ export function MailboxScreen({
         })
         .finally(() => setChatLoading(false));
     },
-    [markThreadRead, pathname, pinnedUnreadId, router, searchParams, tab, threads],
+    [markThreadRead, pathname, pinUnreadRow, router, searchParams, tab],
   );
 
   // Deep-link / refresh with a thread open: mark read and sync list weight.
   useEffect(() => {
     if (!initialSelected?.id) return;
     const id = initialSelected.id;
-    if (initialSelected.unread) markThreadRead(id, tab === "unread");
-    else {
+    if (initialSelected.unread) {
+      const index = threadsRef.current.findIndex((t) => t.id === id);
+      const row = index >= 0 ? threadsRef.current[index] : undefined;
+      if (tab === "unread" && row) pinUnreadRow(row, index);
+      markThreadRead(id);
+    } else {
       setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, unread: false } : t)));
       setSelected((s) => (s?.id === id ? { ...s, unread: false } : s));
     }
@@ -151,6 +191,7 @@ export function MailboxScreen({
     if (nextTab !== "unread") {
       setPinnedUnreadId(null);
       setPinnedUnreadRow(null);
+      setPinnedUnreadIndex(0);
     }
     startTransition(() => router.replace(`${pathname}?${next.toString()}`));
   }
@@ -180,24 +221,24 @@ export function MailboxScreen({
         if (!unread && pinnedUnreadId === id) {
           setPinnedUnreadId(null);
           setPinnedUnreadRow(null);
+          setPinnedUnreadIndex(0);
         }
         return;
       }
       if (unread) {
         setPinnedUnreadId(null);
         setPinnedUnreadRow(null);
+        setPinnedUnreadIndex(0);
       } else if (tab === "unread" && selected?.id === id) {
-        const row = threads.find((t) => t.id === id);
-        if (row) {
-          setPinnedUnreadId(id);
-          setPinnedUnreadRow({ ...row, unread: false });
-        }
+        const index = threads.findIndex((t) => t.id === id);
+        const row = index >= 0 ? threads[index] : undefined;
+        if (row) pinUnreadRow(row, index);
       }
       setCounts((c) => ({ ...c, unread: Math.max(0, c.unread + delta) }));
       setSelected((s) => (s?.id === id ? { ...s, unread } : s));
       void crmApi.setUnread(id, unread).then(() => router.refresh());
     },
-    [pinnedUnreadId, router, selected?.id, tab, threads],
+    [pinUnreadRow, pinnedUnreadId, router, selected?.id, tab, threads],
   );
 
   const hasThread = Boolean(selected || leadIdParam);
@@ -205,12 +246,14 @@ export function MailboxScreen({
 
   const list = useMemo(() => {
     if (tab !== "unread") return threads;
-    const rows = threads.filter((t) => t.unread || t.id === pinnedUnreadId || t.id === selected?.id);
+    // Keep existing order; only pin keeps a just-read row visible.
+    const rows = threads.filter((t) => t.unread || t.id === pinnedUnreadId);
     if (pinnedUnreadRow && pinnedUnreadId && !rows.some((t) => t.id === pinnedUnreadId)) {
-      return [pinnedUnreadRow, ...rows];
+      const i = Math.max(0, Math.min(pinnedUnreadIndex, rows.length));
+      return [...rows.slice(0, i), pinnedUnreadRow, ...rows.slice(i)];
     }
     return rows;
-  }, [threads, tab, selected?.id, pinnedUnreadId, pinnedUnreadRow]);
+  }, [threads, tab, pinnedUnreadId, pinnedUnreadRow, pinnedUnreadIndex]);
 
   const previewPrefix = (role: string | null) => {
     if (role === "human") return `${ui.mailbox.youWrote}: `;
@@ -329,6 +372,7 @@ export function MailboxScreen({
                       startTransition(() => router.replace(`${pathname}?${next.toString()}`));
                       setPinnedUnreadId(null);
                       setPinnedUnreadRow(null);
+                      setPinnedUnreadIndex(0);
                       setSelected(null);
                     }}
                   >
