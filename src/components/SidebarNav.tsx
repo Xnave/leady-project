@@ -15,6 +15,7 @@ type NavGroupId = "workspace" | "automation" | "manage";
 
 const OWNER_ITEMS: { href: string; key: NavKey; countKey?: keyof NavCounts; group: NavGroupId }[] = [
   { href: "/", key: "home", group: "workspace" },
+  { href: "/inbox", key: "inbox", countKey: "inbox", group: "workspace" },
   { href: "/leads", key: "leads", countKey: "leads", group: "workspace" },
   { href: "/clients", key: "clients", countKey: "clients", group: "workspace" },
   { href: "/settings/agent", key: "agent", group: "automation" },
@@ -48,6 +49,7 @@ const ICONS: Partial<Record<NavKey, ReactNode>> = {
     <Icon d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6 19.8 19.8 0 0 1-3.1-8.7A2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.6a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.5-1.2a2 2 0 0 1 2.1-.4c.9.3 1.8.5 2.7.7A2 2 0 0 1 22 16.9z" />
   ),
   chat: <Icon d="M5 6h14v9H8l-3 4z" />,
+  inbox: <Icon d="M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z" />,
   ops: <Icon d="M4 6h16M4 12h10M4 18h7" />,
   admin: <Icon d="M12 3 4 7v5c0 5 3.4 8.4 8 9 4.6-.6 8-4 8-9V7z" />,
   team: <Icon d="M16 11a3 3 0 1 0-2-5.2M8 11a3 3 0 1 0-2-5.2M4 20a6 6 0 0 1 8 0M12 20a6 6 0 0 1 8 0" />,
@@ -113,7 +115,12 @@ export function SidebarNav({
           <span>{ui.nav[item.key]}</span>
         </span>
         {count > 0 ? (
-          <span className="nav-badge" title={item.key === "leads" ? ui.crm.tabs.needs : undefined}>
+          <span
+            className="nav-badge"
+            title={
+              item.key === "leads" ? ui.crm.tabs.needs : item.key === "inbox" ? ui.mailbox.tabUnread : undefined
+            }
+          >
             {count > 99 ? "99+" : count}
           </span>
         ) : null}

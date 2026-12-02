@@ -71,11 +71,15 @@ export function HomeDashboard({
         router.push(`/clients/${id}`);
         return;
       }
+      if (data.recent.some((r) => r.id === id)) {
+        router.push(`/inbox?leadId=${id}`);
+        return;
+      }
       setPeekId(id);
       const row = peekRows.get(id);
       if (row?.unread) markRead([id]);
     },
-    [data.clientFileIds, markRead, peekRows, router],
+    [data.clientFileIds, data.recent, markRead, peekRows, router],
   );
 
   const closePeek = useCallback(() => setPeekId(null), []);

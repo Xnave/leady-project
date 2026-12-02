@@ -108,6 +108,7 @@ export type UiCopy = {
     chatBlurb: string;
     leadsTitle: string;
     inboxTitle: string;
+    inboxBlurb: string;
     channelsTitle: string;
     opsTitle: string;
     adminTitle: string;
@@ -443,6 +444,21 @@ export type UiCopy = {
   chatLanguage: Record<"multi" | "en" | "he", { title: string; blurb: string }>;
   bookingCollect: Record<string, { title: string; blurb: string }>;
   reservationCollect: Record<string, { title: string; blurb: string }>;
+  mailbox: {
+    eyebrow: string;
+    tabAll: string;
+    tabUnread: string;
+    emptyList: string;
+    emptyThread: string;
+    search: string;
+    waitingBanner: string;
+    waitingCta: string;
+    nextStep: string;
+    noNextStep: string;
+    toLeads: string;
+    youWrote: string;
+    agentWrote: string;
+  };
   inbox: {
     decisionLegend: string;
     approveOption: string;

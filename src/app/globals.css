@@ -7242,3 +7242,242 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
 }
 /* Room for the return bar so the last note field is never under it. */
 .cl-case:has(.cl-actionbar) { padding-bottom: 112px; }
+
+/* --------------------------------------------------------------------------
+   Operator mailbox — תיבת הודעות (/inbox)
+   -------------------------------------------------------------------------- */
+.mailbox-page { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; }
+.mailbox-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.mailbox-heading h1 { margin: 4px 0 2px; font-size: clamp(1.25rem, 2vw, 1.6rem); }
+.mailbox-heading .muted { margin: 0; font-size: var(--fs-sm); }
+.mailbox-eyebrow {
+  margin: 0;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mailbox-to-leads {
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--accent);
+  text-decoration: none;
+}
+.mailbox-to-leads:hover { text-decoration: underline; }
+
+.mailbox-layout {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.9fr) minmax(360px, 1.45fr) minmax(220px, 0.85fr);
+  gap: 12px;
+  min-height: min(640px, calc(100dvh - 180px));
+  align-items: stretch;
+}
+.mailbox-list-panel,
+.mailbox-chat-panel,
+.mailbox-context { min-width: 0; display: flex; flex-direction: column; }
+.mailbox-list-panel { padding: 0; overflow: hidden; }
+.mailbox-list-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 10px;
+  border-block-end: 1px solid var(--line);
+}
+.mailbox-tabs { display: flex; gap: 4px; }
+.mailbox-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mailbox-tab[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.mailbox-tab b {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.mailbox-search { min-width: 0; width: 100%; min-height: 34px; height: 34px; }
+.mailbox-thread-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  flex: 1;
+}
+.mailbox-thread {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  border-block-end: 1px solid var(--line);
+  background: transparent;
+  text-align: start;
+  padding: 12px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  position: relative;
+}
+.mailbox-thread:hover { background: var(--card-hover, var(--bg-sunken)); }
+.mailbox-thread.is-selected { background: color-mix(in srgb, var(--accent-soft) 70%, transparent); }
+.mailbox-thread.is-unread .mailbox-thread-title strong { font-weight: 750; }
+.mailbox-av {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.mailbox-av.tone-wa { background: color-mix(in srgb, var(--wa-green) 18%, transparent); color: var(--wa-green); }
+.mailbox-av.tone-ig { background: var(--bg-sunken); color: var(--text-soft); }
+.mailbox-thread-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.mailbox-thread-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+.mailbox-thread-title strong {
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mailbox-thread-title time {
+  flex: none;
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+}
+.mailbox-thread-preview {
+  font-size: var(--fs-xs);
+  color: var(--text-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mailbox-thread-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mailbox-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.mailbox-pill.warn { background: var(--warning-soft); color: var(--warning); }
+.mailbox-unread {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-block-start: 6px;
+  border-radius: 50%;
+  background: var(--wa-green);
+}
+.mailbox-empty { padding: 20px 14px; margin: 0; font-size: var(--fs-sm); }
+
+.mailbox-chat-panel { padding: 0; overflow: hidden; }
+.mailbox-chat-header { padding: 10px 12px; }
+.mailbox-back { display: none; }
+.mailbox-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-block-end: 1px solid var(--line);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.mailbox-chat-panel .crm-lv-chat {
+  flex: 1;
+  height: auto;
+  min-height: 420px;
+  border-block-start: 1px solid var(--line);
+}
+.mailbox-chat-empty {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  padding: 40px 20px;
+  font-size: var(--fs-sm);
+}
+
+.mailbox-context { gap: 12px; }
+.mailbox-next {
+  padding: var(--space-3) var(--space-4);
+}
+.mailbox-next h3 {
+  margin: 0 0 6px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--muted);
+}
+.mailbox-next p { margin: 0; font-size: var(--fs-sm); }
+.mailbox-context-empty {
+  padding: 24px 16px;
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+.mailbox-context .lead-profile { margin: 0; }
+
+@media (max-width: 1100px) {
+  .mailbox-layout {
+    grid-template-columns: minmax(220px, 0.95fr) minmax(0, 1.4fr);
+  }
+  .mailbox-context { grid-column: 1 / -1; }
+}
+
+@media (max-width: 800px) {
+  .mailbox-layout {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+  .mailbox-page.is-list .mailbox-chat-panel,
+  .mailbox-page.is-list .mailbox-context { display: none; }
+  .mailbox-page.is-thread .mailbox-list-panel,
+  .mailbox-page.is-thread .mailbox-heading { display: none; }
+  .mailbox-page.is-thread .mailbox-back { display: inline-flex; }
+  .mailbox-page.is-thread .mailbox-context { display: none; }
+  .mailbox-chat-panel .crm-lv-chat { min-height: min(70dvh, 640px); }
+}

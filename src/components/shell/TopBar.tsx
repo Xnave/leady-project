@@ -40,6 +40,7 @@ function ThemeIcon({ d }: { d: string }) {
 }
 
 const PAGE_ROUTES: { prefix: string; key: NavKey; group: keyof UiCopy["navGroups"] }[] = [
+  { prefix: "/inbox", key: "inbox", group: "workspace" },
   { prefix: "/leads", key: "leads", group: "workspace" },
   { prefix: "/clients", key: "clients", group: "workspace" },
   { prefix: "/settings/agent", key: "agent", group: "automation" },
