@@ -118,7 +118,13 @@ export function SidebarNav({
           <span
             className="nav-badge"
             title={
-              item.key === "leads" ? ui.crm.tabs.needs : item.key === "inbox" ? ui.mailbox.tabUnread : undefined
+              item.key === "leads"
+                ? ui.crm.tabs.needs
+                : item.key === "inbox"
+                  ? ui.mailbox.tabUnread
+                  : item.key === "clients"
+                    ? ui.clientsUi.tabs.needs
+                    : undefined
             }
           >
             {count > 99 ? "99+" : count}

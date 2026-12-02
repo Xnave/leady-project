@@ -85,7 +85,7 @@ function ClientRow({
   const progress = row.total ? fillUi(t.progress, { done: row.done, total: row.total }) : "";
   return (
     <li>
-      <Link href={href} className={`cl-row${active ? " active" : ""}`} aria-current={active ? "page" : undefined} scroll={false}>
+      <Link href={href} className={`cl-row${active ? " active" : ""}${row.state === "needs_you" ? " needs" : ""}`} aria-current={active ? "page" : undefined} scroll={false}>
         <span className={`cl-avatar ${row.state}`} aria-hidden="true">{initials(row.name)}</span>
         <span className="cl-row-main">
           <span className="cl-row-top">

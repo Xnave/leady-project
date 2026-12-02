@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { PhoneContactLink, WhatsAppContactLink } from "@/components/ContactActionIcons";
+import { whatsappChatUrl } from "@/lib/leads";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { createPortal } from "react-dom";
@@ -608,19 +610,34 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
         <div className="cl-case-id">
           <h1><bdi>{data.name}</bdi></h1>
           <p className="cl-case-meta">
-            {data.phone ? <span dir="ltr">{data.phone}</span> : null}
+            {data.phone ? (
+              <span className="cl-contact">
+                {whatsappChatUrl(data.phone) ? (
+                  <WhatsAppContactLink href={whatsappChatUrl(data.phone)} label={ui.common.whatsapp} />
+                ) : null}
+                <PhoneContactLink href={`tel:${data.phone.replace(/[^\d+]/g, "")}`} label={ui.common.phone} />
+                <span dir="ltr" className="ltr-isolate">{data.phone}</span>
+              </span>
+            ) : null}
             {data.test ? <span className="cl-chip test">{t.testChip}</span> : null}
             <span className="muted">
               {data.lastLeadMessageAt ? `${t.lastHeard}: ${relTime(data.lastLeadMessageAt, lang, nowDate)}` : t.never}
             </span>
           </p>
         </div>
-        {canChat ? (
-          <button type="button" className="btn-secondary cl-chat" onClick={openChat}>
-            <Icon name="msg" small />
-            <span>{t.openChat}</span>
-          </button>
-        ) : null}
+        <span className="cl-case-actions">
+          {data.leadId ? (
+            <Link href={`/inbox?leadId=${data.leadId}`} className="btn-ghost">
+              {ui.nav.inbox}
+            </Link>
+          ) : null}
+          {canChat ? (
+            <button type="button" className="btn-secondary cl-chat" onClick={openChat}>
+              <Icon name="msg" small />
+              <span>{t.openChat}</span>
+            </button>
+          ) : null}
+        </span>
       </header>
 
       {data.invite && (data.invite.openerAt || data.invite.startedAt) ? (
