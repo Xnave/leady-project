@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { MailboxScreen } from "@/components/mailbox/MailboxScreen";
 import { loadMailbox } from "@/lib/crm/mailbox";
+import { loadWonLabel } from "@/lib/crm/won-label";
 import { getUiLang } from "@/lib/cookies";
 import { requireTenantIdForPage } from "@/lib/tenant";
 import { uiCopy } from "@/lib/ui";
@@ -18,6 +19,8 @@ export default async function InboxPage({
   const ui = uiCopy(lang);
   const tab = sp.tab === "unread" ? "unread" : "all";
   const channel = sp.ch === "whatsapp" || sp.ch === "instagram" ? sp.ch : null;
+
+  const wonLabel = await loadWonLabel(tenantId, ui);
 
   const data = await loadMailbox({
     tenantId,
@@ -37,6 +40,7 @@ export default async function InboxPage({
         initialSelected={data.selected}
         ui={ui}
         lang={lang}
+        wonLabel={wonLabel}
       />
     </Suspense>
   );

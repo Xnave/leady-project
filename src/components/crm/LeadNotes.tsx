@@ -24,6 +24,7 @@ export function LeadNotes({
   clock,
   onAdd,
   onPin,
+  onDelete,
 }: {
   notes: Note[];
   ui: UiCopy;
@@ -31,6 +32,7 @@ export function LeadNotes({
   clock: Clock | null;
   onAdd: (body: string) => Promise<boolean>;
   onPin: (id: string, pinned: boolean) => void;
+  onDelete?: (id: string) => void;
 }) {
   const [draft, setDraft] = useState("");
 
@@ -66,16 +68,29 @@ export function LeadNotes({
                   </span>
                 </small>
                 {temp ? null : (
-                  <button
-                    type="button"
-                    className="crm-ibtn crm-note-pin"
-                    aria-pressed={n.pinned}
-                    aria-label={n.pinned ? ui.crm.unpin : ui.crm.pin}
-                    title={n.pinned ? ui.crm.unpin : ui.crm.pin}
-                    onClick={() => onPin(n.id, !n.pinned)}
-                  >
-                    <Icon name="pin" small />
-                  </button>
+                  <>
+                    {onDelete ? (
+                      <button
+                        type="button"
+                        className="crm-ibtn crm-note-pin"
+                        aria-label={ui.crm.deleteNote}
+                        title={ui.crm.deleteNote}
+                        onClick={() => onDelete(n.id)}
+                      >
+                        <Icon name="x" small />
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="crm-ibtn crm-note-pin"
+                      aria-pressed={n.pinned}
+                      aria-label={n.pinned ? ui.crm.unpin : ui.crm.pin}
+                      title={n.pinned ? ui.crm.unpin : ui.crm.pin}
+                      onClick={() => onPin(n.id, !n.pinned)}
+                    >
+                      <Icon name="pin" small />
+                    </button>
+                  </>
                 )}
               </li>
             );

@@ -36,6 +36,9 @@ export const crmApi = {
   addNote: (id: string, body: string) => send(`/api/leads/${id}/notes`, "POST", { body }),
   pinNote: (id: string, noteId: string, pinned: boolean) =>
     send(`/api/leads/${id}/notes/${noteId}`, "PATCH", { pinned }),
+  updateNote: (id: string, noteId: string, body: string) =>
+    send(`/api/leads/${id}/notes/${noteId}`, "PATCH", { body }),
+  deleteNote: (id: string, noteId: string) => send(`/api/leads/${id}/notes/${noteId}`, "DELETE"),
   bulk: (body: BulkBody) => send<{ ok: boolean; done: number }>(`/api/leads/bulk`, "PATCH", body, body.op === "snooze"),
   /** The read route is a POST that takes `{ unread }`. */
   markRead: (id: string) => send(`/api/leads/${id}/read`, "POST", { unread: false }),

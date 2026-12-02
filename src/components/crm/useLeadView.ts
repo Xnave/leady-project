@@ -181,6 +181,22 @@ export function useLeadView(o: {
     );
   };
 
+  const updateNote = (noteId: string, body: string) => {
+    const id = dRef.current.id;
+    void mutate(
+      (cur) => ({ ...cur, notes: cur.notes.map((n) => (n.id === noteId ? { ...n, body } : n)) }),
+      () => crmApi.updateNote(id, noteId, body),
+    );
+  };
+
+  const deleteNote = (noteId: string) => {
+    const id = dRef.current.id;
+    void mutate(
+      (cur) => ({ ...cur, notes: cur.notes.filter((n) => n.id !== noteId) }),
+      () => crmApi.deleteNote(id, noteId),
+    );
+  };
+
   /**
    * Act on the open task (decide a request / answer a handoff). Nothing optimistic: the
    * server messages the customer, so the view waits for it, then reloads and confirms to
@@ -202,5 +218,5 @@ export function useLeadView(o: {
     return null;
   };
 
-  return { d, reload, setStage, setNext, markDone, addNote, pinNote, runTask };
+  return { d, reload, setStage, setNext, markDone, addNote, pinNote, updateNote, deleteNote, runTask };
 }

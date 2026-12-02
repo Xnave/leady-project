@@ -4,14 +4,14 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import { ChannelBadge } from "@/components/ChannelBadge";
-import { LeadProfilePanel } from "@/components/LeadProfilePanel";
+import { MailboxContextPanel } from "@/components/mailbox/MailboxContextPanel";
 import { initials, relTime } from "@/components/crm/format";
 import { LeadChat } from "@/components/crm/LeadChat";
 import { Icon } from "@/components/crm/Icon";
 import { crmApi } from "@/components/crm/crm-client";
 import type { MailboxThread } from "@/lib/crm/mailbox";
 import type { LeadViewDTO } from "@/lib/crm/view";
-import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
+import type { UiCopy, UiLang } from "@/lib/ui";
 
 type Tab = "all" | "unread";
 
@@ -21,12 +21,14 @@ export function MailboxScreen({
   initialSelected,
   ui,
   lang,
+  wonLabel,
 }: {
   initialThreads: MailboxThread[];
   initialCounts: { all: number; unread: number };
   initialSelected: LeadViewDTO | null;
   ui: UiCopy;
   lang: UiLang;
+  wonLabel: string;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -42,12 +44,32 @@ export function MailboxScreen({
   const [counts, setCounts] = useState(initialCounts);
   const [selected, setSelected] = useState(initialSelected);
   const [chatLoading, setChatLoading] = useState(false);
+  /** On the unread tab, keep the open thread in the list (and unread-looking) until another chat is opened. */
+  const [pinnedUnreadId, setPinnedUnreadId] = useState<string | null>(null);
+  const [pinnedUnreadRow, setPinnedUnreadRow] = useState<MailboxThread | null>(null);
 
   useEffect(() => {
-    setThreads(initialThreads);
     setCounts(initialCounts);
     setSelected(initialSelected);
-  }, [initialThreads, initialCounts, initialSelected]);
+  }, [initialCounts, initialSelected]);
+
+  useEffect(() => {
+    setThreads((prev) => {
+      if (!pinnedUnreadId || initialThreads.some((t) => t.id === pinnedUnreadId)) return initialThreads;
+      const keep = pinnedUnreadRow ?? prev.find((t) => t.id === pinnedUnreadId);
+      if (!keep) return initialThreads;
+      return [{ ...keep, unread: false }, ...initialThreads];
+    });
+    // pinnedUnreadRow is only a fallback snapshot when the server unread list drops the open thread
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialThreads, pinnedUnreadId]);
+
+  // Leaving the unread tab drops the UI pin.
+  useEffect(() => {
+    if (tab === "unread") return;
+    setPinnedUnreadId(null);
+    setPinnedUnreadRow(null);
+  }, [tab]);
 
   useEffect(() => {
     setQInput(qParam);
@@ -65,8 +87,37 @@ export function MailboxScreen({
     return () => clearTimeout(t);
   }, [qInput, qParam, pathname, router, searchParams]);
 
+  const markThreadRead = useCallback(
+    (id: string, pinForUnreadTab = false) => {
+      let wasUnread = false;
+      let row: MailboxThread | undefined;
+      setThreads((prev) => {
+        row = prev.find((t) => t.id === id);
+        if (!row?.unread) return prev;
+        wasUnread = true;
+        return prev.map((t) => (t.id === id ? { ...t, unread: false } : t));
+      });
+      if (!wasUnread) return;
+      if (pinForUnreadTab && row) {
+        setPinnedUnreadId(id);
+        setPinnedUnreadRow({ ...row, unread: false });
+      }
+      setCounts((c) => ({ ...c, unread: Math.max(0, c.unread - 1) }));
+      setSelected((s) => (s?.id === id ? { ...s, unread: false } : s));
+      void crmApi.setUnread(id, false).then(() => router.refresh());
+    },
+    [router],
+  );
+
   const selectLead = useCallback(
     (id: string) => {
+      // Leaving a pinned unread row removes it from the unread list.
+      if (pinnedUnreadId && pinnedUnreadId !== id) {
+        setPinnedUnreadId(null);
+        setPinnedUnreadRow(null);
+      }
+      const wasUnread = threads.some((t) => t.id === id && t.unread);
+      markThreadRead(id, tab === "unread" && wasUnread);
       const next = new URLSearchParams(searchParams.toString());
       next.set("leadId", id);
       startTransition(() => router.replace(`${pathname}?${next.toString()}`));
@@ -74,25 +125,22 @@ export function MailboxScreen({
       void crmApi
         .view(id, { scope: "lite" })
         .then((dto) => {
-          if (dto.unread) {
-            void crmApi.setUnread(id, false);
-            setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, unread: false } : t)));
-            setCounts((c) => ({ ...c, unread: Math.max(0, c.unread - 1) }));
-          }
           setSelected({ ...dto, unread: false });
         })
         .finally(() => setChatLoading(false));
     },
-    [pathname, router, searchParams],
+    [markThreadRead, pathname, pinnedUnreadId, router, searchParams, tab, threads],
   );
 
-  // Mark read once when the page lands with an unread selection from the server.
+  // Deep-link / refresh with a thread open: mark read and sync list weight.
   useEffect(() => {
-    if (!initialSelected?.unread) return;
-    void crmApi.setUnread(initialSelected.id, false);
-    setThreads((prev) => prev.map((t) => (t.id === initialSelected.id ? { ...t, unread: false } : t)));
-    setCounts((c) => ({ ...c, unread: Math.max(0, c.unread - 1) }));
-    setSelected((s) => (s?.id === initialSelected.id ? { ...s, unread: false } : s));
+    if (!initialSelected?.id) return;
+    const id = initialSelected.id;
+    if (initialSelected.unread) markThreadRead(id, tab === "unread");
+    else {
+      setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, unread: false } : t)));
+      setSelected((s) => (s?.id === id ? { ...s, unread: false } : s));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- land once per server selection id
   }, [initialSelected?.id]);
 
@@ -100,6 +148,10 @@ export function MailboxScreen({
     const next = new URLSearchParams(searchParams.toString());
     if (nextTab === "unread") next.set("tab", "unread");
     else next.delete("tab");
+    if (nextTab !== "unread") {
+      setPinnedUnreadId(null);
+      setPinnedUnreadRow(null);
+    }
     startTransition(() => router.replace(`${pathname}?${next.toString()}`));
   }
 
@@ -109,13 +161,56 @@ export function MailboxScreen({
     router.refresh();
   }, [selected, router]);
 
+  const syncSelected = useCallback((dto: LeadViewDTO) => {
+    setSelected((cur) => (cur?.id === dto.id ? dto : cur));
+  }, []);
+
+  const toggleRead = useCallback(
+    (id: string, unread: boolean) => {
+      let delta = 0;
+      setThreads((prev) =>
+        prev.map((t) => {
+          if (t.id !== id || t.unread === unread) return t;
+          delta = unread ? 1 : -1;
+          return { ...t, unread };
+        }),
+      );
+      if (delta === 0) {
+        // Sticky unread row: explicit "mark read" clears the pin while staying on this chat.
+        if (!unread && pinnedUnreadId === id) {
+          setPinnedUnreadId(null);
+          setPinnedUnreadRow(null);
+        }
+        return;
+      }
+      if (unread) {
+        setPinnedUnreadId(null);
+        setPinnedUnreadRow(null);
+      } else if (tab === "unread" && selected?.id === id) {
+        const row = threads.find((t) => t.id === id);
+        if (row) {
+          setPinnedUnreadId(id);
+          setPinnedUnreadRow({ ...row, unread: false });
+        }
+      }
+      setCounts((c) => ({ ...c, unread: Math.max(0, c.unread + delta) }));
+      setSelected((s) => (s?.id === id ? { ...s, unread } : s));
+      void crmApi.setUnread(id, unread).then(() => router.refresh());
+    },
+    [pinnedUnreadId, router, selected?.id, tab, threads],
+  );
+
   const hasThread = Boolean(selected || leadIdParam);
   const waitingHuman = selected?.conversationStatus === "waiting_human";
 
   const list = useMemo(() => {
-    if (tab === "unread") return threads.filter((t) => t.unread || t.id === selected?.id);
-    return threads;
-  }, [threads, tab, selected?.id]);
+    if (tab !== "unread") return threads;
+    const rows = threads.filter((t) => t.unread || t.id === pinnedUnreadId || t.id === selected?.id);
+    if (pinnedUnreadRow && pinnedUnreadId && !rows.some((t) => t.id === pinnedUnreadId)) {
+      return [pinnedUnreadRow, ...rows];
+    }
+    return rows;
+  }, [threads, tab, selected?.id, pinnedUnreadId, pinnedUnreadRow]);
 
   const previewPrefix = (role: string | null) => {
     if (role === "human") return `${ui.mailbox.youWrote}: `;
@@ -127,7 +222,6 @@ export function MailboxScreen({
     <div className={`mailbox-page${hasThread ? " is-thread" : " is-list"}`}>
       <header className="mailbox-heading">
         <div>
-          <p className="mailbox-eyebrow">{fillUi(ui.mailbox.eyebrow, { n: counts.all })}</p>
           <h1>{ui.page.inboxTitle}</h1>
           <p className="muted">{ui.page.inboxBlurb}</p>
         </div>
@@ -175,36 +269,47 @@ export function MailboxScreen({
           </div>
 
           <ul className="mailbox-thread-list">
-            {list.map((t) => (
-              <li key={t.id}>
-                <button
-                  type="button"
-                  className={`mailbox-thread${selected?.id === t.id ? " is-selected" : ""}${t.unread ? " is-unread" : ""}`}
-                  onClick={() => selectLead(t.id)}
+            {list.map((t) => {
+              const showUnread = t.unread || t.id === pinnedUnreadId;
+              const readLabel = showUnread ? ui.inbox.markRead : ui.inbox.markUnread;
+              return (
+                <li
+                  key={t.id}
+                  className={`mailbox-thread-item${selected?.id === t.id ? " is-selected" : ""}${showUnread ? " is-unread" : ""}`}
                 >
-                  <span className={`mailbox-av tone-${t.channel === "whatsapp" ? "wa" : "ig"}`} aria-hidden="true">
-                    {initials(t.name)}
-                  </span>
-                  <span className="mailbox-thread-copy">
-                    <span className="mailbox-thread-title">
-                      <strong>{t.name}</strong>
-                      <time dateTime={t.at}>{relTime(t.at, lang)}</time>
+                  <button type="button" className="mailbox-thread" onClick={() => selectLead(t.id)}>
+                    <span className={`mailbox-av tone-${t.channel === "whatsapp" ? "wa" : "ig"}`} aria-hidden="true">
+                      {initials(t.name)}
                     </span>
-                    <span className="mailbox-thread-preview">
-                      {previewPrefix(t.lastRole)}
-                      {t.preview || "—"}
+                    <span className="mailbox-thread-copy">
+                      <span className="mailbox-thread-title">
+                        <strong>{t.name}</strong>
+                        <time dateTime={t.at}>{relTime(t.at, lang)}</time>
+                      </span>
+                      <span className="mailbox-thread-preview">
+                        {previewPrefix(t.lastRole)}
+                        {t.preview || "—"}
+                      </span>
+                      <span className="mailbox-thread-meta">
+                        <ChannelBadge lang={lang} channel={{ provider: t.channel, providerAccountId: "" }} />
+                        {t.conversationStatus === "waiting_human" ? (
+                          <span className="mailbox-pill warn">{ui.crm.tabs.needs}</span>
+                        ) : null}
+                      </span>
                     </span>
-                    <span className="mailbox-thread-meta">
-                      <ChannelBadge lang={lang} channel={{ provider: t.channel, providerAccountId: "" }} />
-                      {t.conversationStatus === "waiting_human" ? (
-                        <span className="mailbox-pill warn">{ui.crm.tabs.needs}</span>
-                      ) : null}
-                    </span>
-                  </span>
-                  {t.unread ? <span className="mailbox-unread" aria-label={ui.mailbox.tabUnread} /> : null}
-                </button>
-              </li>
-            ))}
+                  </button>
+                  <button
+                    type="button"
+                    className="crm-ibtn mailbox-thread-read"
+                    aria-label={readLabel}
+                    title={readLabel}
+                    onClick={() => toggleRead(t.id, !showUnread)}
+                  >
+                    <Icon name={showUnread ? "mailOpen" : "mail"} small />
+                  </button>
+                </li>
+              );
+            })}
           </ul>
           {list.length === 0 ? <p className="mailbox-empty muted">{ui.mailbox.emptyList}</p> : null}
         </aside>
@@ -222,6 +327,8 @@ export function MailboxScreen({
                       const next = new URLSearchParams(searchParams.toString());
                       next.delete("leadId");
                       startTransition(() => router.replace(`${pathname}?${next.toString()}`));
+                      setPinnedUnreadId(null);
+                      setPinnedUnreadRow(null);
                       setSelected(null);
                     }}
                   >
@@ -266,7 +373,9 @@ export function MailboxScreen({
                 </div>
               ) : null}
 
-              <LeadChat dto={selected} ui={ui} lang={lang} onSent={refreshSelected} chatLoading={chatLoading} />
+              <div className="mailbox-chat-body">
+                <LeadChat dto={selected} ui={ui} lang={lang} onSent={refreshSelected} chatLoading={chatLoading} />
+              </div>
             </>
           ) : (
             <div className="mailbox-chat-empty muted">{ui.mailbox.emptyThread}</div>
@@ -275,28 +384,13 @@ export function MailboxScreen({
 
         <aside className="mailbox-context">
           {selected ? (
-            <>
-              <div className="card mailbox-next">
-                <h3>{ui.mailbox.nextStep}</h3>
-                <p>{selected.nextStepText?.trim() || ui.mailbox.noNextStep}</p>
-              </div>
-              <LeadProfilePanel
-                lang={lang}
-                ui={ui}
-                leadId={selected.id}
-                name={selected.name}
-                phone={selected.phone || undefined}
-                email={selected.email || undefined}
-                stage={selected.stage}
-                convoStatus={selected.conversationStatus ?? undefined}
-                channel={{ provider: selected.channel, providerAccountId: "" }}
-                waitingHuman={waitingHuman}
-                whatsappUrl={selected.waUrl || undefined}
-                instagramUrl={selected.igUrl || undefined}
-                conversationId={selected.conversationId ?? undefined}
-                showOpenFullLead
-              />
-            </>
+            <MailboxContextPanel
+              dto={selected}
+              ui={ui}
+              lang={lang}
+              wonLabel={wonLabel}
+              onDtoChange={syncSelected}
+            />
           ) : (
             <div className="card mailbox-context-empty muted">{ui.mailbox.emptyThread}</div>
           )}

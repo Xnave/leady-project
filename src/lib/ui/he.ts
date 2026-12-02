@@ -422,7 +422,7 @@ export const he: UiCopy = {
     emptyThread: "בחרו שיחה כדי לקרוא ולהשיב.",
     search: "חיפוש שיחות",
     waitingBanner: "השיחה ממתינה לצוות שלכם.",
-    waitingCta: "פתיחה ב״דורש אתכם״",
+    waitingCta: "פתיחה בפניות",
     nextStep: "השלב הבא",
     noNextStep: "עדיין לא הוגדר שלב הבא.",
     toLeads: "לכל הפניות",
