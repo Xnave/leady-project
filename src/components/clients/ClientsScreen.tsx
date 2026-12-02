@@ -9,9 +9,9 @@ import {
 } from "@/lib/documents/clients-view";
 import { formatPhoneDisplay } from "@/lib/leads";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
-import { ClientCase, ClientsChatButton } from "./ClientCase";
+import { ClientCase } from "./ClientCase";
 
-const TAB_ORDER: ClientTab[] = ["all", "needs", "collecting", "invited", "done"];
+const TAB_ORDER: ClientTab[] = ["all", "needs", "collecting", "done"];
 const AVATAR_TONES = ["mint", "clay", "gold", "teal"] as const;
 
 function avatarTone(name: string): (typeof AVATAR_TONES)[number] {
@@ -135,20 +135,7 @@ export function ClientsScreen({
           <h1>{t.title}</h1>
           <p className="muted">{t.blurb}</p>
         </div>
-        <ClientsChatButton
-          leadId={selected?.hasConversation ? selected.leadId : null}
-          label={t.openChat}
-        />
       </header>
-
-      <div className="cl-stats">
-        <strong>{fillUi(t.inList, { n: counts.all })}</strong>
-        <span className="cl-legend">
-          <span><i className="needs" />{counts.needs} {t.tabs.needs}</span>
-          <span><i className="wait" />{counts.collecting + counts.invited} {t.waiting}</span>
-          <span><i className="done" />{counts.done} {t.tabs.done}</span>
-        </span>
-      </div>
 
       {testOnly ? <p className="cl-testmode">{t.testMode}</p> : null}
 

@@ -304,46 +304,31 @@ function avatarTone(name: string): (typeof AVATAR_TONES)[number] {
   return AVATAR_TONES[hash % AVATAR_TONES.length];
 }
 
-export function ClientsChatButton({ leadId, label }: { leadId: string | null; label: string }) {
-  return (
-    <button
-      type="button"
-      className="cl-open-chat"
-      disabled={!leadId}
-      onClick={() => {
-        if (leadId) window.dispatchEvent(new CustomEvent("cl-open-chat", { detail: leadId }));
-      }}
-    >
-      <Icon name="msg" small />
-      {label}
-    </button>
-  );
-}
-
-function DocRow({ row, ui, when, returning, picked, note, onPick, onNote, onView, onReject, onRequest }: {
+function DocRow({ row, ui, when, received, asked, returning, picked, note, onPick, onNote, onView, onReceive, onRequest }: {
   row: CaseDocRow;
   ui: UiCopy;
   when: string;
+  received: boolean;
+  asked: boolean;
   returning: boolean;
   picked: boolean;
   note: string;
   onPick: () => void;
   onNote: (value: string) => void;
   onView: () => void;
-  onReject: () => void;
+  onReceive: () => void;
   onRequest: () => void;
 }) {
   const t = ui.clientsUi.detail;
-  const ok = row.status === "uploaded";
-  const issue = Boolean(row.reason) && !ok;
-  const selectable = returning && ok;
+  const issue = Boolean(row.reason) && !received;
+  const selectable = returning && received;
   const sub = issue
     ? reasonText(row.reason, ui)
-    : ok
-      ? (when ? `${t.received} · ${when}` : t.received)
-      : row.requested ? t.requested : t.notReceived;
+    : received
+      ? (when ? `${t.received} ${when}` : t.received)
+      : asked ? t.requestSentSub : t.notReceived;
   return (
-    <li className={`cl-doc ${ok ? "ok" : issue ? "issue" : "missing"}${picked ? " picked" : ""}`}>
+    <li className={`cl-doc ${received ? "ok" : issue ? "issue" : "missing"}${picked ? " picked" : ""}`}>
       <div className="cl-doc-line">
         {selectable ? (
           <label className="cl-doc-check">
@@ -351,7 +336,7 @@ function DocRow({ row, ui, when, returning, picked, note, onPick, onNote, onView
             <span className="cl-pick-box" aria-hidden="true"><Icon name="check" small /></span>
           </label>
         ) : (
-          <span className="cl-doc-mark" aria-hidden="true">
+          <span className="cl-doc-file" aria-hidden="true">
             <Icon name="file" small />
           </span>
         )}
@@ -359,21 +344,27 @@ function DocRow({ row, ui, when, returning, picked, note, onPick, onNote, onView
           <bdi className="cl-doc-label">{row.label}</bdi>
           <span className="cl-doc-sub">{sub}</span>
         </span>
-        <span className="cl-doc-actions">
-          {ok && !issue ? <span className="cl-doc-flag"><Icon name="check" small />{t.approvedMark}</span> : null}
-          {issue ? <span className="cl-doc-flag warn">{t.fixMark}</span> : null}
-          {row.files.length ? (
-            <button type="button" className="cl-doc-view" onClick={onView}>
-              {row.files.length > 1 ? fillUi(t.files, { n: row.files.length }) : t.view}
-            </button>
-          ) : null}
-          {issue && !returning ? (
-            <button type="button" className="cl-doc-reject" onClick={onReject}>{t.rejectOne}</button>
-          ) : null}
-          {!ok && !returning ? (
-            <button type="button" className="cl-doc-ask" onClick={onRequest}>{t.askMark}</button>
-          ) : null}
-        </span>
+        {!returning ? (
+          <span className="cl-doc-actions">
+            {received ? (
+              <>
+                <span className="cl-doc-flag"><Icon name="check" small />{t.approvedMark}</span>
+                {row.files.length ? (
+                  <button type="button" className="cl-doc-view" onClick={onView}>
+                    {row.files.length > 1 ? fillUi(t.files, { n: row.files.length }) : t.view}
+                  </button>
+                ) : null}
+              </>
+            ) : asked ? (
+              <span className="cl-doc-wait"><Icon name="clock" small />{t.requestSent}</span>
+            ) : (
+              <>
+                <button type="button" className="cl-doc-receive" onClick={onReceive}>{t.markReceived}</button>
+                <button type="button" className="cl-doc-ask" onClick={onRequest}>{t.askMark}</button>
+              </>
+            )}
+          </span>
+        ) : null}
       </div>
       {picked ? (
         <label className="cl-field cl-doc-note">
@@ -433,24 +424,18 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [requesting, setRequesting] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [markedReceived, setMarkedReceived] = useState<Record<string, true>>({});
+  const [askedIds, setAskedIds] = useState<Record<string, true>>({});
+  const [acts, setActs] = useState<CaseFileLog[]>([]);
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [reply, setReply] = useState("");
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   const nowDate = useMemo(() => new Date(now), [now]);
-  useEffect(() => {
-    function onOpen(event: Event) {
-      const id = (event as CustomEvent<string>).detail;
-      if (id && id === data.leadId && data.hasConversation) setChatOpen(true);
-    }
-    window.addEventListener("cl-open-chat", onOpen);
-    return () => window.removeEventListener("cl-open-chat", onOpen);
-  }, [data.leadId, data.hasConversation]);
 
   const current =
     data.waves.find((wave) => wave.state === "current") ??
     [...data.waves].reverse().find((wave) => wave.state === "done");
-  const firstLocked = data.waves.findIndex((wave) => wave.state === "locked");
   const allRows = data.waves.flatMap((wave) => wave.topics.flatMap((topic) => topic.rows));
   const gallery = allRows.flatMap((row) => row.files.map((file) => ({ ...file, label: row.label, rowId: row.id })));
   const pickedIds = Object.keys(notes);
@@ -520,7 +505,7 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
     banner = (
       <div className={`cl-callout ${ready ? "ok" : "gap"}`}>
         <span className="cl-callout-icon" aria-hidden="true">
-          {ready ? <Icon name="check" /> : <Icon name="alert" />}
+          {ready ? <Icon name="shield" /> : <Icon name="alert" />}
         </span>
         <div className="cl-callout-text">
           <h2>{ready ? d.reviewReadyTitle : d.reviewGapTitle}</h2>
@@ -536,13 +521,13 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
                 aria-busy={busy === "approve"}
                 onClick={() => void run("approve", `/api/leads/${data.leadId}/documents/approve`, undefined, d.approved)}
               >
-                <Icon name="check" small />
+                <Icon name="shield" small />
                 {d.approve}
               </button>
             ) : (
-              <button type="button" className="btn cl-banner-ask" disabled={busy !== null} onClick={() => setRequesting(true)}>
+              <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => setRequesting(true)}>
+                <Icon name="plus" small />
                 {d.requestDocs}
-                <Icon name="chevron" small />
               </button>
             )}
           </div>
@@ -658,9 +643,20 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
     return hit ? relTime(hit.at, lang, nowDate) : "";
   }
 
-  function rejectRow(row: CaseDocRow) {
-    setReturning(true);
-    setNotes((currentNotes) => ({ ...currentNotes, [row.id]: currentNotes[row.id] ?? "" }));
+  function noteAct(row: CaseDocRow, kind: "requested" | "received") {
+    setActs((current) => [
+      {
+        id: `${kind}-${row.id}-${Date.now()}`,
+        label: row.label,
+        filename: "",
+        status: kind,
+        reason: "",
+        at: new Date().toISOString(),
+        href: "",
+        mime: "",
+      },
+      ...current,
+    ]);
   }
 
   function waveBody(wave: CaseWave) {
@@ -679,6 +675,8 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
               row={row}
               ui={ui}
               when={whenOf(row)}
+              received={row.status === "uploaded" || row.id in markedReceived}
+              asked={row.requested || row.id in askedIds}
               returning={returning}
               picked={row.id in notes}
               note={notes[row.id] ?? ""}
@@ -692,8 +690,19 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
               }
               onNote={(value) => setNotes((currentNotes) => ({ ...currentNotes, [row.id]: value }))}
               onView={() => view(row)}
-              onReject={() => rejectRow(row)}
-              onRequest={() => setRequesting(true)}
+              onReceive={() => {
+                setMarkedReceived((current) => ({ ...current, [row.id]: true }));
+                noteAct(row, "received");
+              }}
+              onRequest={() => {
+                if (!data.leadId || !row.docType) return;
+                const leadId = data.leadId;
+                const docType = row.docType;
+                void run("ask", `/api/leads/${leadId}/documents/request`, { docTypes: [docType], note: "" }, d.requestSent, () => {
+                  setAskedIds((current) => ({ ...current, [row.id]: true }));
+                  noteAct(row, "requested");
+                });
+              }}
             />
           ))}
         </ul>
@@ -707,7 +716,9 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
     return (
       <ol>
         {items.map((item) => {
-          const status = d.logStatus[item.status as keyof typeof d.logStatus] ?? item.status;
+          const status = item.status === "requested" ? d.journalAsked
+            : item.status === "received" ? d.journalMarked
+              : d.logStatus[item.status as keyof typeof d.logStatus] ?? item.status;
           const returned = !item.reason
             ? ""
             : item.reason in ui.documentsUi.reasons || isSystemReasonKey(item.reason)
@@ -715,7 +726,9 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
               : fillUi(d.returnedNote, { note: item.reason });
           return (
             <li key={item.id} className={`cl-log-item ${item.status}`}>
-              <span className="cl-log-dot" aria-hidden="true" />
+              <span className={`cl-log-ico ${item.status}`} aria-hidden="true">
+                <Icon name={item.status === "rejected" ? "alert" : item.status === "uploaded" ? "check" : "clock"} small />
+              </span>
               <span className="cl-log-main">
                 <span className="cl-log-top">
                   <bdi>{item.label || item.filename}</bdi>
@@ -771,7 +784,21 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
             {data.test ? <span className="cl-chip test">{t.testChip}</span> : null}
           </p>
         </div>
-        <CaseChip data={data} ui={ui} />
+        <span className="cl-case-actions">
+          {canChat ? (
+            <button type="button" className="btn-secondary" onClick={openChat}>
+              <Icon name="msg" small />
+              {t.openChat}
+            </button>
+          ) : null}
+          {data.leadId ? (
+            <Link className="btn-secondary" href={`/inbox?leadId=${data.leadId}`}>
+              <Icon name="inbox" small />
+              {ui.nav.inbox}
+            </Link>
+          ) : null}
+          <CaseChip data={data} ui={ui} />
+        </span>
       </header>
 
       {banner}
@@ -795,26 +822,6 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
       <div className="cl-case-split">
       <div className="cl-case-main">
 
-      {data.waves.length > 1 ? (
-        <ol className="cl-stepper" aria-label={d.waves}>
-          {data.waves.map((wave, index) => (
-            <li key={wave.id} className={`cl-step ${wave.state}`} aria-current={wave.state === "current" ? "step" : undefined}>
-              <span className="cl-step-dot" aria-hidden="true">
-                {wave.state === "done" ? <Icon name="check" small /> : wave.state === "locked" ? <Icon name="lock" small /> : index + 1}
-              </span>
-              <span className="cl-step-text">
-                <span className="cl-step-label">{wave.label}</span>
-                <span className="cl-step-state">
-                  {wave.state === "locked"
-                    ? (index === firstLocked ? d.waveNext : d.waveLater)
-                    : `${wave.state === "done" ? d.waveDone : d.waveCurrent} · ${fillUi(d.docsCount, { done: wave.done, total: wave.total })}`}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ol>
-      ) : null}
-
       {data.waves.length ? (
         <section className="cl-checklist" aria-label={current?.label ?? d.waves}>
           <div className="cl-checklist-head">
@@ -823,7 +830,7 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
               <p>{d.docsHint}</p>
             </div>
             {data.task?.kind === "review" && !returning ? (
-              <button type="button" className="crm-btn-quiet cl-add" onClick={() => setReturning(true)}>
+              <button type="button" className="btn-ghost" onClick={() => setReturning(true)}>
                 {d.returnFiles}
               </button>
             ) : null}
@@ -857,7 +864,7 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
         <div className="cl-side-head">
           <h3>{d.journal}</h3>
           {canAct && !returning ? (
-            <button type="button" className="cl-add" onClick={() => setRequesting(true)}>
+            <button type="button" className="btn-secondary cl-request" onClick={() => setRequesting(true)}>
               <Icon name="plus" small />
               {d.requestDocs}
             </button>
@@ -882,7 +889,7 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
               ))}
           </p>
         ) : null}
-        <section className="cl-log" aria-label={d.journal}>{fileLog(data.log)}</section>
+        <section className="cl-log" aria-label={d.journal}>{fileLog([...acts, ...data.log])}</section>
         {data.contact && (data.contact.dealDate || data.contact.fields.length) ? (
           <section className="cl-crm" aria-labelledby="cl-crm-title">
             <h3 id="cl-crm-title">{d.fileDetails}</h3>
@@ -896,14 +903,7 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
             </dl>
           </section>
         ) : null}
-        {canChat ? (
-          <button type="button" className="cl-chat-wide" onClick={openChat}>
-            <Icon name="msg" small />
-            {fillUi(d.openChatNamed, { name: data.name })}
-          </button>
-        ) : (
-          <p className="muted">{d.notStartedNoChat}</p>
-        )}
+        {canChat ? null : <p className="muted">{d.notStartedNoChat}</p>}
       </aside>
       </div>
 

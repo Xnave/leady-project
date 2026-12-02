@@ -6610,45 +6610,12 @@ button.rules-chip:hover { border-color: var(--accent-bright); background: var(--
   min-height: 0;
   overflow: hidden;
 }
-.cl-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; flex-wrap: wrap; flex-shrink: 0; }
-.cl-head h1 { margin: 0 0 4px; font-size: clamp(28px, 2.6vw, 36px); letter-spacing: -0.8px; line-height: 1.1; font-weight: 700; }
-.cl-head p { margin: 0; max-width: 62ch; font-size: 13px; }
-.cl-open-chat {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 0 14px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 650;
-  cursor: pointer;
-}
-.cl-open-chat:hover { background: var(--card-hover); }
-.cl-open-chat:disabled { opacity: 0.45; cursor: default; }
-.cl-stats {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 12px 16px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--card);
-  flex-shrink: 0;
-}
-.cl-stats strong { font-size: 14px; font-weight: 650; }
-.cl-legend { display: flex; flex-wrap: wrap; gap: 14px 18px; font-size: 13px; color: var(--text-soft); }
-.cl-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.cl-legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.cl-legend i.needs { background: #e2b340; }
-.cl-legend i.wait { background: #8e9ea4; }
-.cl-legend i.done { background: var(--accent-bright); }
+.cl-head { display: flex; align-items: flex-start; justify-content: flex-start; gap: 20px; flex-wrap: wrap; flex-shrink: 0; }
+.cl-head-topline { display: flex; align-items: center; justify-content: flex-start; gap: 12px; flex-wrap: wrap; }
+.cl-head-actions { display: flex; align-items: center; gap: 8px; }
+.cl-head h1 { margin: 0; font-size: clamp(28px, 2.6vw, 36px); letter-spacing: -0.8px; line-height: 1.1; font-weight: 700; }
+.cl-head p { margin: 4px 0 0; max-width: 62ch; font-size: 13px; }
+.cl-request { min-height: 34px; padding: 0 10px; font-size: 12px; }
 .cl-testmode {
   margin: 0;
   padding: var(--space-2) var(--space-3);
@@ -7180,19 +7147,7 @@ button.rules-chip:hover { border-color: var(--accent-bright); background: var(--
 .cl-doc-actions { display: flex; align-items: center; gap: 8px; }
 .cl-doc-flag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 650; color: var(--accent); white-space: nowrap; }
 .cl-doc-flag.warn { color: #e2b340; }
-.cl-doc-reject, .cl-doc-ask {
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 650;
-  cursor: pointer;
-}
-.cl-doc-reject:hover, .cl-doc-ask:hover { background: var(--card-hover); }
+.cl-doc.missing { opacity: 1; }
 .cl-doc-mark {
   width: 34px;
   height: 34px;
@@ -7216,12 +7171,12 @@ button.rules-chip:hover { border-color: var(--accent-bright); background: var(--
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 28px;
-  padding: 0 8px;
-  border-radius: 8px;
-  border: 0;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
   background: transparent;
-  color: var(--muted);
+  color: var(--text);
   font: inherit;
   font-size: 11px;
   font-weight: 600;
@@ -7230,7 +7185,7 @@ button.rules-chip:hover { border-color: var(--accent-bright); background: var(--
 }
 .cl-doc-view:hover { background: var(--card-hover); border-color: var(--line-control); color: var(--text); }
 .cl-doc-view:active { transform: scale(0.97); }
-.cl-doc-note { padding: 0 var(--space-3) var(--space-3); padding-inline-start: calc(var(--space-3) * 2 + 24px); }
+.cl-doc-note { padding: 10px 0 0; }
 
 /* Custom checkbox, shared by the return mode and the request sheet. */
 .cl-doc-check, .cl-pick { position: relative; cursor: pointer; }
@@ -7287,8 +7242,58 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
 .cl-log { display: flex; flex-direction: column; gap: var(--space-3); }
 .cl-log ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .cl-log-item { display: flex; align-items: flex-start; gap: 10px; position: relative; padding: 0 0 14px; border-bottom: 0; }
-.cl-log-item:not(:last-child)::after { content: ""; position: absolute; inset-inline-start: 3px; top: 14px; bottom: 0; width: 1px; background: var(--line); }
-.cl-log-dot { display: block; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--accent-bright); flex: none; position: relative; z-index: 1; }
+.cl-log-item:not(:last-child)::after { content: ""; position: absolute; inset-inline-start: 11px; top: 24px; bottom: 0; width: 1px; background: var(--line); }
+.cl-log-ico {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  position: relative;
+  z-index: 1;
+  background: color-mix(in srgb, var(--accent) 18%, var(--card));
+  color: var(--accent);
+}
+.cl-log-ico .crm-i { width: 12px; height: 12px; }
+.cl-log-ico.rejected { background: color-mix(in srgb, #e2b340 22%, var(--card)); color: #e2b340; }
+.cl-log-ico.stored,
+.cl-log-ico.requested,
+.cl-log-ico.received { background: var(--bg-sunken); color: var(--muted); }
+.cl-doc-file {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-sunken);
+  color: var(--muted);
+}
+.cl-doc.ok .cl-doc-file { background: color-mix(in srgb, var(--accent) 22%, var(--card)); color: var(--accent); }
+.cl-doc-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cl-doc-flag .crm-i { width: 16px; height: 16px; padding: 2px; border: 1.5px solid currentColor; border-radius: 50%; }
+.cl-doc-receive, .cl-doc-ask {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.cl-doc-receive:hover, .cl-doc-ask:hover { background: var(--card-hover); }
+.cl-log-dot { display: none; }
 .cl-log-item.rejected .cl-log-dot { background: var(--warning); }
 .cl-log-item.stored .cl-log-dot { background: var(--info); }
 .cl-log-main { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
@@ -7322,21 +7327,22 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
 /* Return mode: actions stay in reach while scrolling the checklist. */
 .cl-actionbar {
   position: sticky;
-  bottom: var(--space-3);
+  bottom: 0;
   z-index: 5;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-  border-radius: var(--radius);
-  background: var(--inverse);
-  color: var(--on-inverse);
-  box-shadow: var(--shadow-lg);
+  margin-top: auto;
+  padding: 12px 16px;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.18);
 }
 [dir="rtl"] .cl-actionbar { padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2); }
 .cl-actionbar-text { flex: 1; font-size: var(--fs-sm); font-weight: 600; min-width: 0; }
-.cl-actionbar .btn-secondary { background: transparent; color: var(--on-inverse); border-color: color-mix(in srgb, var(--on-inverse) 35%, transparent); }
-.cl-actionbar .btn-secondary:hover { background: var(--inverse-hover); color: var(--on-inverse); }
+.cl-actionbar .btn-secondary { background: transparent; }
 
 /* Request sheet: centered dialog on desktop, bottom sheet on phones. */
 .cl-sheet {
@@ -7484,8 +7490,6 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
   .cl-doc-view { min-height: 44px; }
   .cl-add { min-height: 44px; }
 }
-/* Room for the return bar so the last note field is never under it. */
-.cl-case:has(.cl-actionbar) { padding-bottom: 112px; }
 
 /* --------------------------------------------------------------------------
    Operator mailbox — תיבת הודעות (/inbox)
