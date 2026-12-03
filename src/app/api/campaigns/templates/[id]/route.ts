@@ -8,6 +8,7 @@ async function gate() {
 }
 
 const ERROR_STATUS = {
+  not_enabled: 403,
   not_found: 404,
   not_failed: 409,
   in_use: 409,
