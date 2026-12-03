@@ -1025,6 +1025,104 @@ function payslipAsk(
   return chat.documents.payslipGap(monthList(held, lang, now), monthList(missing, lang, now), who);
 }
 
+/**
+ * The phrase the advisor's request names for each chosen document.
+ * Payslips and statements use the same months the conversation asks for.
+ */
+export function advisorRequestLabels(
+  state: DossierState,
+  rules: RulesDocument,
+  docTypes: string[],
+  lang: "en" | "he",
+  now = new Date(),
+): string[] {
+  const chat = copyFor(lang).chat;
+  const labels: string[] = [];
+  for (const docType of [...new Set(docTypes)]) {
+    if (!rules.documents[docType]) continue;
+    const existing = state.slots.filter((slot) => slot.docType === docType);
+    if (docType === "payslip") {
+      labels.push(...payslipRequestLabels(state, existing, lang, now));
+      continue;
+    }
+    const seen = new Set<string>();
+    const slots = existing.length ? existing : [fallbackSlot(rules, docType, now)];
+    for (const slot of slots) {
+      const who = borrowerFileWho(state.profile, slot.borrower, lang);
+      const label = who
+        ? chat.documents.ownedBy(slotDisplayLabel(rules, slot, lang), who)
+        : slotDisplayLabel(rules, slot, lang);
+      if (!label || seen.has(label)) continue;
+      seen.add(label);
+      labels.push(label);
+    }
+  }
+  return labels;
+}
+
+function payslipPhrase(months: string[], lang: "en" | "he", now: Date): string {
+  const listed = monthList(months, lang, now);
+  if (lang === "he") return months.length < 2 ? `תלוש שכר של ${listed}` : `תלושי שכר של ${listed}`;
+  return months.length < 2 ? `Payslip for ${listed}` : `Payslips for ${listed}`;
+}
+
+function savedPayslipMonths(slots: SlotState[]): string[] {
+  return [...new Set(slots.filter((slot) => slot.status === "uploaded").flatMap((slot) => {
+    const covered = slot.coveredMonths ?? [];
+    return covered.length ? covered : monthsNamedIn(slot.filename);
+  }))].sort();
+}
+
+function payslipRequestLabels(
+  state: DossierState,
+  existing: SlotState[],
+  lang: "en" | "he",
+  now: Date,
+): string[] {
+  const chat = copyFor(lang).chat;
+  const window = priorCalendarMonths(now);
+  const scoped = existing.filter((slot) => slot.borrower);
+  const loose = existing.filter((slot) => !slot.borrower);
+  const borrowers = [...new Set(scoped.map((slot) => slot.borrower || ""))];
+  const groups = borrowers.length ? borrowers : [""];
+  const phrases = groups.map((borrower) => {
+    const who = borrower ? borrowerFileWho(state.profile, borrower, lang) : "";
+    const mine = [
+      ...scoped.filter((slot) => slot.borrower === borrower),
+      ...(borrowers.length <= 1 ? loose : []),
+    ];
+    const held = savedPayslipMonths(mine).filter((month) => window.includes(month));
+    const missing = window.filter((month) => !held.includes(month));
+    if (held.length && missing.length) return chat.documents.payslipGap(monthList(held, lang, now), monthList(missing, lang, now), who);
+    const phrase = payslipPhrase(missing.length ? missing : window, lang, now);
+    return who ? chat.documents.ownedBy(phrase, who) : phrase;
+  });
+  return [...new Set(phrases)];
+}
+
+function fallbackSlot(rules: RulesDocument, docType: string, now: Date): SlotState {
+  const requirement = rules.requirements.find((item) => item.docType === docType);
+  const months = requirement?.months ? priorCalendarMonths(now, requirement.months) : undefined;
+  const year = requirement?.year === "taxYear"
+    ? rules.taxYear
+    : requirement?.year === "accountantYear"
+      ? rules.accountantYear
+      : undefined;
+  return {
+    id: docType,
+    docType,
+    stage: requirement?.stage ?? "",
+    index: 0,
+    status: "missing",
+    failCount: 0,
+    lastReason: "",
+    remoteId: "",
+    filename: "",
+    ...(months ? { months } : {}),
+    ...(year ? { year } : {}),
+  };
+}
+
 export function documentFileAsk(
   state: DossierState,
   rules: RulesDocument,
@@ -3490,7 +3588,7 @@ export async function requestDocuments(opts: {
   const added = requestedSlots(state, config.rules, opts.docTypes);
   if (!added.length) return { ok: false, error: "empty" };
   const slots = [...state.slots, ...added];
-  const labels = added.map((slot) => slotDisplayLabel(config.rules, slot, opts.lang));
+  const labels = advisorRequestLabels(state, config.rules, opts.docTypes, opts.lang);
   const documents = labels.join(", ");
   const windowClosed = lead.channel.provider === "whatsapp" && whatsAppWindowClosed(lead.lastLeadMessageAt);
   const templateId = opts.templateId?.trim() ?? "";

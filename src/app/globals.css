@@ -7411,6 +7411,16 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
 .cl-pick.busy input { cursor: default; }
 .cl-pick.busy .cl-pick-box { opacity: 0.4; }
 .cl-pick-label { flex: 1; min-width: 0; }
+.cl-pick-ask { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
+.cl-template-preview {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.cl-template-preview p { margin: 0; white-space: pre-line; font-size: var(--fs-sm); line-height: 1.45; }
+.cl-template-preview .muted { margin-bottom: var(--space-1); font-size: var(--fs-2xs); }
 
 @media (prefers-reduced-motion: no-preference) {
   .cl-sheet[open] { animation: cl-sheet-in 220ms var(--ease-out); }

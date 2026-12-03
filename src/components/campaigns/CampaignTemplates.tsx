@@ -179,12 +179,19 @@ export function CampaignTemplates({
           ...(requireDocumentList ? { purpose: "documents" } : {}),
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as { template?: TemplateRow; error?: string; issues?: string[] };
+      const data = (await res.json().catch(() => ({}))) as {
+        template?: TemplateRow;
+        error?: string;
+        issues?: string[];
+      };
       if (!res.ok || !data.template) {
         // A failed submit is still saved, so the owner sees it in the list with the reason.
         if (data.error === "submit_failed" && data.template) setTemplates((prev) => [data.template!, ...(prev ?? [])]);
         if (data.error === "invalid" && data.issues?.length) {
           setError(data.issues.map((i) => copy.issues[i as keyof Copy["issues"]] ?? i).join(" "));
+        } else if (data.error === "submit_failed") {
+          const reason = data.template?.statusReason?.trim();
+          setError(reason ? fillUi(copy.errors.submit_failed, { reason }) : copy.errors.failed);
         } else {
           setError(errorText(data.error ?? "failed"));
         }
@@ -356,12 +363,14 @@ export function CampaignTemplates({
               <div className="campaign-confirm" role="group" aria-label={copy.confirmTitle}>
                 <strong>{copy.confirmTitle}</strong>
                 <p className="muted">{copy.confirmBody}</p>
+                <p className="muted">{copy.confirmPayment}</p>
                 <p className="muted">
-                  {copy.confirmPayment}{" "}
-                  <a href="https://www.facebook.com/business/help/488291839463771" target="_blank" rel="noopener noreferrer">
-                    {copy.confirmPaymentLink}
+                  {copy.confirmPaymentLink}{" "}
+                  <a href="https://business.facebook.com/latest/billing_hub/payment_methods/" target="_blank" rel="noopener noreferrer">
+                    https://business.facebook.com/latest/billing_hub/payment_methods/
                   </a>
                 </p>
+                <p className="muted">{copy.confirmPaymentAccount}</p>
                 <div className="field-form-actions">
                   <button type="button" className="btn" disabled={submitting} aria-busy={submitting} onClick={() => void submit()}>
                     {submitting ? copy.submitting : copy.confirm}

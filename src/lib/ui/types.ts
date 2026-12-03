@@ -859,6 +859,7 @@ export type UiCopy = {
       requestTemplatePick: string;
       requestTemplateNew: string;
       requestTemplateEmpty: string;
+      requestPreview: string;
       requestNoteSkipped: string;
       requestNone: string;
       requestSent: string;
@@ -1094,6 +1095,7 @@ export type UiCopy = {
     confirmBody: string;
     confirmPayment: string;
     confirmPaymentLink: string;
+    confirmPaymentAccount: string;
     confirm: string;
     cancel: string;
     submitted: string;

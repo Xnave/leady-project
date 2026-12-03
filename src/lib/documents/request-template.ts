@@ -8,12 +8,11 @@ export const DOCUMENT_NAME_VAR = 1;
 export const DOCUMENT_LIST_VAR = 2;
 
 export const DOCUMENT_REQUEST_BODY = `שלום {{1}} 👋
-כדי להתקדם בתהליך נאסוף כאן
-בווטסאפ את המסמכים הדרושים.
-בבקשה שלח את המסמכים הבאים: {{2}}.
-אפשר לשלוח את המסמך כאן.`;
+כדי להתקדם בתהליך נאסוף כאן מסמכים נוספים
+בבקשה שלח/י את המסמכים הבאים: {{2}}
+אפשר לשלוח אותם כאן.`;
 
-export const DOCUMENT_REQUEST_EXAMPLES = ["נועה", "תלוש משכורת, תעודת זהות"];
+export const DOCUMENT_REQUEST_EXAMPLES = ["נועה", "תלושי שכר של אוגוסט, ספטמבר ואוקטובר"];
 
 export function whatsAppWindowClosed(
   lastLeadMessageAt: Date | string | null | undefined,

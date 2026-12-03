@@ -13,7 +13,7 @@ import { absTime, initials, relTime } from "@/components/crm/format";
 import type { LeadViewDTO } from "@/lib/crm/view";
 import type { CaseDocRow, CaseFileLog, CaseWave, ClientCaseDTO } from "@/lib/documents/clients-view";
 import { supportedFileAccept } from "@/lib/documents/file-types";
-import { isDocumentRequestTemplate, whatsAppWindowClosed } from "@/lib/documents/request-template";
+import { documentRequestText, isDocumentRequestTemplate, whatsAppWindowClosed } from "@/lib/documents/request-template";
 import { isSendable } from "@/lib/campaigns/templates";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 
@@ -141,12 +141,14 @@ function RequestSheet({ data, ui, initialDocTypes, onClose, onDone }: {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [templateId, setTemplateId] = useState("");
-  const [templates, setTemplates] = useState<{ id: string; title: string }[] | null>(null);
+  const [templates, setTemplates] = useState<{ id: string; title: string; body: string; text: string }[] | null>(null);
   const windowClosed = data.channel === "whatsapp" && whatsAppWindowClosed(data.lastLeadMessageAt);
   const loadTemplates = useCallback(async () => {
     try {
       const res = await fetch("/api/campaigns/templates", { cache: "no-store" });
-      const body = (await res.json().catch(() => ({}))) as { templates?: { id: string; title: string; body: string; status: string }[] };
+      const body = (await res.json().catch(() => ({}))) as {
+        templates?: { id: string; title: string; body: string; text: string; status: string }[];
+      };
       if (!res.ok) {
         setTemplates([]);
         return;
@@ -154,7 +156,7 @@ function RequestSheet({ data, ui, initialDocTypes, onClose, onDone }: {
       setTemplates(
         (body.templates ?? [])
           .filter((item) => isSendable(item.status) && isDocumentRequestTemplate(item.body))
-          .map((item) => ({ id: item.id, title: item.title })),
+          .map((item) => ({ id: item.id, title: item.title, body: item.body, text: item.text })),
       );
     } catch {
       setTemplates([]);
@@ -173,6 +175,14 @@ function RequestSheet({ data, ui, initialDocTypes, onClose, onDone }: {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [loadTemplates]);
+  const chosen = templates?.find((item) => item.id === templateId) ?? null;
+  const documents = picked
+    .map((type) => data.catalog.find((item) => item.docType === type)?.ask)
+    .filter((label): label is string => Boolean(label))
+    .join(", ");
+  const preview = chosen
+    ? documentRequestText(chosen.text || chosen.body, chosen.body, data.name, documents || "…")
+    : documents;
   const items = data.catalog.filter((item) =>
     !query.trim() || item.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -234,6 +244,12 @@ function RequestSheet({ data, ui, initialDocTypes, onClose, onDone }: {
           </select>
         </label>
         {templates && templates.length === 0 ? <p className="muted cl-sheet-hint">{t.requestTemplateEmpty}</p> : null}
+        {preview ? (
+          <div className="cl-template-preview">
+            <p className="muted">{t.requestPreview}</p>
+            <p>{preview}</p>
+          </div>
+        ) : null}
         <label className="cl-search-field">
           <span className="sr-only">{t.requestSearch}</span>
           <Icon name="search" small />
@@ -261,7 +277,10 @@ function RequestSheet({ data, ui, initialDocTypes, onClose, onDone }: {
                       }
                     />
                     <span className="cl-pick-box" aria-hidden="true"><Icon name="check" small /></span>
-                    <span className="cl-pick-label">{item.label}</span>
+                    <span className="cl-pick-label">
+                      {item.label}
+                      {item.ask !== item.label ? <span className="cl-pick-ask">{item.ask}</span> : null}
+                    </span>
                     {item.open ? <span className="cl-chip idle">{t.requestOpen}</span> : null}
                   </label>
                 );

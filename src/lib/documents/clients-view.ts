@@ -9,6 +9,7 @@ import { prisma } from "@/lib/db";
 import { formatPhoneDisplay, isDemoLead, leadDisplayName } from "@/lib/leads";
 import { isTestLead, type DocumentConfig } from "@/lib/flow/document-config";
 import {
+  advisorRequestLabels,
   checklistPieces,
   dossierStateOf,
   groupChecklistRows,
@@ -455,7 +456,7 @@ export type ClientCaseDTO = {
   invite: InviteView | null;
   waves: CaseWave[];
   nextWave: { id: string; label: string } | null;
-  catalog: { docType: string; label: string; topic: string; open: boolean }[];
+  catalog: { docType: string; label: string; ask: string; topic: string; open: boolean }[];
   log: CaseFileLog[];
   lastLeadMessageAt: string | null;
   /** Channel the lead writes on. The 24h window applies to WhatsApp. */
@@ -661,9 +662,11 @@ export async function loadClientCase(opts: {
         .filter(([docType]) => docType !== "id_card_back")
         .map(([docType, def]) => {
           const topic = rules.requirements.find((item) => item.docType === docType)?.stage ?? "";
+          const label = def.labels[lang] ?? docType;
           return {
             docType,
-            label: def.labels[lang] ?? docType,
+            label,
+            ask: advisorRequestLabels(state, rules, [docType], lang).join(", ") || label,
             topic: topic ? stageLabel(rules, topic, lang) : "",
             open: outstanding.has(docType),
           };
