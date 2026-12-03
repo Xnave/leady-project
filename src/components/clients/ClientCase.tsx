@@ -13,6 +13,8 @@ import { absTime, initials, relTime } from "@/components/crm/format";
 import type { LeadViewDTO } from "@/lib/crm/view";
 import type { CaseDocRow, CaseFileLog, CaseWave, ClientCaseDTO } from "@/lib/documents/clients-view";
 import { supportedFileAccept } from "@/lib/documents/file-types";
+import { isDocumentRequestTemplate, whatsAppWindowClosed } from "@/lib/documents/request-template";
+import { isSendable } from "@/lib/campaigns/templates";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 
 type Viewer = { files: { href: string; mime: string; label: string }[]; index: number };
@@ -124,22 +126,53 @@ function FileViewer({ viewer, onClose, onStep, ui }: {
 
 /* ----------------------------------------------------------- request sheet */
 
-function RequestSheet({ data, ui, onClose, onDone }: {
+function RequestSheet({ data, ui, initialDocTypes, onClose, onDone }: {
   data: ClientCaseDTO;
   ui: UiCopy;
+  /** Catalog types already checked, such as the row the advisor clicked. */
+  initialDocTypes: string[];
   onClose: () => void;
   onDone: (ok: boolean) => void;
 }) {
   const t = ui.clientsUi.detail;
   const ref = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string[]>(initialDocTypes);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [templateId, setTemplateId] = useState("");
+  const [templates, setTemplates] = useState<{ id: string; title: string }[] | null>(null);
+  const windowClosed = data.channel === "whatsapp" && whatsAppWindowClosed(data.lastLeadMessageAt);
+  const loadTemplates = useCallback(async () => {
+    try {
+      const res = await fetch("/api/campaigns/templates", { cache: "no-store" });
+      const body = (await res.json().catch(() => ({}))) as { templates?: { id: string; title: string; body: string; status: string }[] };
+      if (!res.ok) {
+        setTemplates([]);
+        return;
+      }
+      setTemplates(
+        (body.templates ?? [])
+          .filter((item) => isSendable(item.status) && isDocumentRequestTemplate(item.body))
+          .map((item) => ({ id: item.id, title: item.title })),
+      );
+    } catch {
+      setTemplates([]);
+    }
+  }, []);
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
+  useEffect(() => { void loadTemplates(); }, [loadTemplates]);
+  useEffect(() => {
+    ref.current?.querySelector(".cl-pick.on")?.scrollIntoView({ block: "nearest" });
+  }, []);
+  useEffect(() => {
+    const onFocus = () => void loadTemplates();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [loadTemplates]);
   const items = data.catalog.filter((item) =>
     !query.trim() || item.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -152,7 +185,11 @@ function RequestSheet({ data, ui, onClose, onDone }: {
   async function send() {
     if (!picked.length || !data.leadId) return;
     setBusy(true);
-    const ok = await post(`/api/leads/${data.leadId}/documents/request`, { docTypes: picked, note });
+    const ok = await post(`/api/leads/${data.leadId}/documents/request`, {
+      docTypes: picked,
+      note: templateId ? "" : note,
+      ...(templateId ? { templateId } : {}),
+    });
     setBusy(false);
     onDone(ok);
   }
@@ -175,6 +212,28 @@ function RequestSheet({ data, ui, onClose, onDone }: {
           </button>
         </header>
         <p className="muted cl-sheet-hint">{t.requestHint}</p>
+        {windowClosed ? <p className="cl-sheet-hint">{ui.crm.windowClosedNote}</p> : null}
+        <label className="cl-field">
+          <span>{t.requestTemplate}</span>
+          <select
+            value={templateId}
+            onChange={(event) => {
+              if (event.target.value === "__new__") {
+                const tab = window.open("/campaigns?tab=templates&new=documents", "_blank");
+                tab?.focus();
+                return;
+              }
+              setTemplateId(event.target.value);
+            }}
+          >
+            <option value="">{windowClosed ? t.requestTemplatePick : t.requestTemplateFree}</option>
+            {(templates ?? []).map((item) => (
+              <option key={item.id} value={item.id}>{item.title}</option>
+            ))}
+            <option value="__new__">{t.requestTemplateNew}</option>
+          </select>
+        </label>
+        {templates && templates.length === 0 ? <p className="muted cl-sheet-hint">{t.requestTemplateEmpty}</p> : null}
         <label className="cl-search-field">
           <span className="sr-only">{t.requestSearch}</span>
           <Icon name="search" small />
@@ -192,7 +251,7 @@ function RequestSheet({ data, ui, onClose, onDone }: {
                     <input
                       type="checkbox"
                       checked={on}
-                      disabled={item.open}
+                      disabled={item.open && !initialDocTypes.includes(item.docType)}
                       onChange={() =>
                         setPicked((current) =>
                           current.includes(item.docType)
@@ -212,12 +271,13 @@ function RequestSheet({ data, ui, onClose, onDone }: {
         </div>
         <label className="cl-field">
           <span>{t.requestNote}</span>
-          <textarea rows={2} value={note} maxLength={500} placeholder={t.requestNotePlaceholder} onChange={(event) => setNote(event.target.value)} />
+          <textarea rows={2} value={note} maxLength={500} placeholder={t.requestNotePlaceholder} disabled={Boolean(templateId)} onChange={(event) => setNote(event.target.value)} />
         </label>
+        {templateId ? <p className="muted cl-sheet-hint">{t.requestNoteSkipped}</p> : null}
       </div>
       <footer className="cl-sheet-foot">
         <button type="button" className="btn-secondary" onClick={() => ref.current?.close()}>{t.cancel}</button>
-        <button type="button" className="btn" disabled={!picked.length || busy} aria-busy={busy} onClick={() => void send()}>
+        <button type="button" className="btn" disabled={!picked.length || busy || (windowClosed && !templateId)} aria-busy={busy} onClick={() => void send()}>
           {fillUi(t.requestSend, { n: picked.length })}
         </button>
       </footer>
@@ -440,7 +500,7 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
   const [flash, setFlash] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
   const [returning, setReturning] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const [requesting, setRequesting] = useState(false);
+  const [requestTypes, setRequestTypes] = useState<string[] | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [reply, setReply] = useState("");
@@ -540,7 +600,7 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
                 {d.approve}
               </button>
             ) : (
-              <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => setRequesting(true)}>
+              <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => setRequestTypes([])}>
                 <Icon name="plus" small />
                 {d.requestDocs}
               </button>
@@ -695,8 +755,8 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
                 void run("receive", `/api/leads/${data.leadId}/documents/receive`, { slotIds: row.slotIds }, d.journalMarked);
               }}
               onRequest={() => {
-                if (!data.leadId) return;
-                void run("ask", `/api/leads/${data.leadId}/documents/ask`, { slotIds: row.slotIds }, d.requestSent);
+                if (!data.leadId || !row.docType) return;
+                setRequestTypes([row.docType]);
               }}
               onUpload={(file) => {
                 if (!data.leadId) return;
@@ -876,7 +936,7 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
         <div className="cl-side-head">
           <h3>{d.journal}</h3>
           {canAct && !returning ? (
-            <button type="button" className="btn-secondary cl-request" onClick={() => setRequesting(true)}>
+            <button type="button" className="btn-secondary cl-request" onClick={() => setRequestTypes([])}>
               <Icon name="plus" small />
               {d.requestDocs}
             </button>
@@ -929,13 +989,14 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
         </div>
       ) : null}
 
-      {requesting ? (
+      {requestTypes ? (
         <RequestSheet
           data={data}
           ui={ui}
-          onClose={() => setRequesting(false)}
+          initialDocTypes={requestTypes}
+          onClose={() => setRequestTypes(null)}
           onDone={(ok) => {
-            setRequesting(false);
+            setRequestTypes(null);
             done(ok, d.requestSent);
           }}
         />

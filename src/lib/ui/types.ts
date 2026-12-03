@@ -854,6 +854,12 @@ export type UiCopy = {
       requestNote: string;
       requestNotePlaceholder: string;
       requestSend: string;
+      requestTemplate: string;
+      requestTemplateFree: string;
+      requestTemplatePick: string;
+      requestTemplateNew: string;
+      requestTemplateEmpty: string;
+      requestNoteSkipped: string;
       requestNone: string;
       requestSent: string;
       returnTitle: string;
@@ -1102,7 +1108,8 @@ export type UiCopy = {
       | "example_missing"
       | "variable_at_start"
       | "variable_at_end"
-      | "prefix_in_body",
+      | "prefix_in_body"
+      | "document_list_required",
       string
     >;
     errors: Record<"not_enabled" | "terms_required" | "no_whatsapp" | "provider_unavailable" | "submit_failed" | "failed", string>;

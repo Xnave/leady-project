@@ -17,10 +17,12 @@ import {
   type DocumentConfig,
 } from "@/lib/flow/document-config";
 import { capabilityState } from "@/lib/flow/registry";
-import { loadTurnContext, type ConnectionView } from "@/lib/conversations";
+import { insertAgentMessage, loadTurnContext, type ConnectionView } from "@/lib/conversations";
 import { reopenConversation } from "@/lib/flow/rotate-conversation";
 import type { TurnContext } from "@/lib/flow/types";
-import { fetchZernioMedia, isZernioMediaUrl, sendZernioInboxMessage } from "@/lib/zernio";
+import { fetchZernioMedia, isZernioMediaUrl, sendWhatsAppTemplate, sendZernioInboxMessage, zernioConfigured } from "@/lib/zernio";
+import { isSendable } from "@/lib/campaigns/templates";
+import { documentRequestParams, documentRequestText, whatsAppWindowClosed } from "./request-template";
 import { blankFormFilePath, blankFormHref } from "./blank-form";
 import { extractDocument, type DocExtraction } from "./extract";
 import {
@@ -39,7 +41,7 @@ import { docLabel, type BlankFormDef, type Profile, type RulesDocument, type Slo
 import { checklistSlots, nextCollectionStageId, releasedStageId } from "./mortgage-rules";
 import { exceedsWhatsAppImage, isImageFile, isUploadableFile, refineDocumentMeta, smartUploadName, uploadDay, ZERNIO_UPLOAD_BYTES, ZERNIO_UPLOAD_LABEL } from "./file-types";
 import { phoneKey, smartNpvApiKey, storedClientByPhone } from "./client-sync";
-import { senderPhone } from "@/lib/demo-phone";
+import { replyStaysHere, senderPhone } from "@/lib/demo-phone";
 import { filesToPdf, photoDone } from "./images";
 import { slotNeedsUpload, SMART_NPV_HOST, SmartNpvAuthError, smartClientFor, type SmartClient } from "./smart-npv";
 import {
@@ -2932,6 +2934,106 @@ async function sendDocumentsMessage(opts: {
 }
 
 /**
+ * Sends an approved document template outside the 24h window, then stores the
+ * filled text on the lead's thread. A demo thread is stored and not delivered.
+ */
+async function sendDocumentTemplate(opts: {
+  tenantId: string;
+  leadId: string;
+  templateId: string;
+  name: string;
+  documents: string;
+}): Promise<{ ok: true; text: string } | { ok: false; error: "template_required" | "send_failed" | "no_open_conversation" }> {
+  const [template, lead] = await Promise.all([
+    prisma.whatsAppTemplate.findFirst({ where: { id: opts.templateId, tenantId: opts.tenantId } }),
+    prisma.lead.findFirst({
+      where: { id: opts.leadId, tenantId: opts.tenantId },
+      select: { externalUserId: true, fields: true, channelId: true, channel: { select: { agentId: true } } },
+    }),
+  ]);
+  if (!template || !isSendable(template.status)) return { ok: false, error: "template_required" };
+  const params = documentRequestParams(template.body, opts.name, opts.documents);
+  if (!params || !lead) return { ok: false, error: "template_required" };
+  const text = documentRequestText(template.text, template.body, opts.name, opts.documents);
+  const fields = (lead.fields ?? {}) as { phone?: string; demoReplyHereOnly?: unknown };
+  const phone = senderPhone(lead.externalUserId, fields.phone);
+  const localOnly = replyStaysHere(fields, lead.externalUserId) || lead.externalUserId.startsWith("demo-");
+  if (!localOnly) {
+    if (!zernioConfigured() || !phone) return { ok: false, error: "send_failed" };
+    try {
+      await sendWhatsAppTemplate({
+        accountId: template.accountId,
+        phone,
+        template: { name: template.name, language: template.language },
+        params,
+      });
+    } catch (err) {
+      console.warn(JSON.stringify({
+        msg: "documents.template_send_failed",
+        tenantId: opts.tenantId,
+        leadId: opts.leadId,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+      return { ok: false, error: "send_failed" };
+    }
+  }
+  const saved = await saveDocumentsOutbound({
+    tenantId: opts.tenantId,
+    leadId: opts.leadId,
+    text,
+    key: `documents-template-${opts.leadId}-${template.id}-${Date.now()}`,
+    channelId: lead.channelId,
+    agentId: lead.channel.agentId,
+  });
+  return saved ? { ok: true, text } : { ok: false, error: "no_open_conversation" };
+}
+
+/** Writes the ask onto the lead's thread without sending it again. */
+async function saveDocumentsOutbound(opts: {
+  tenantId: string;
+  leadId: string;
+  text: string;
+  key: string;
+  channelId: string;
+  agentId: string;
+}): Promise<boolean> {
+  const open = await prisma.conversation.findFirst({
+    where: { tenantId: opts.tenantId, leadId: opts.leadId, status: { not: "closed" } },
+    orderBy: { updatedAt: "desc" },
+  });
+  const latest = open ?? await prisma.conversation.findFirst({
+    where: { tenantId: opts.tenantId, leadId: opts.leadId },
+    orderBy: { updatedAt: "desc" },
+  });
+  let conversationId = latest?.id ?? "";
+  if (latest?.status === "closed") {
+    await reopenConversation({ tenantId: opts.tenantId, conversationId: latest.id, reason: "documents_request" });
+  }
+  if (!conversationId) {
+    if (!opts.agentId) return false;
+    const created = await prisma.conversation.create({
+      data: {
+        tenantId: opts.tenantId,
+        leadId: opts.leadId,
+        channelId: opts.channelId,
+        agentId: opts.agentId,
+        status: "open",
+        flowState: "talk",
+        flowVersion: 1,
+        lifecycleReason: "documents_request",
+      },
+      select: { id: true },
+    });
+    conversationId = created.id;
+  }
+  await insertAgentMessage(opts.tenantId, conversationId, opts.text, {
+    providerMessageId: opts.key,
+    leadId: opts.leadId,
+  });
+  return true;
+}
+
+/**
  * The advisor releases the next collection stage. No document types are invented.
  * The lead gets one agent message that the next documents are starting.
  */
@@ -3368,33 +3470,53 @@ export async function requestDocuments(opts: {
   docTypes: string[];
   note: string;
   lang: "en" | "he";
+  /** Set when the 24h window is closed, or when the advisor picked a template. */
+  templateId?: string;
 }): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
-  const [config, dossier] = await Promise.all([
+  const [config, dossier, lead] = await Promise.all([
     readConfig(opts.tenantId),
     prisma.dossier.findFirst({
       where: { tenantId: opts.tenantId, leadId: opts.leadId },
       orderBy: { createdAt: "desc" },
     }),
+    prisma.lead.findFirst({
+      where: { id: opts.leadId, tenantId: opts.tenantId },
+      select: { displayName: true, externalUserId: true, lastLeadMessageAt: true, channel: { select: { provider: true } } },
+    }),
   ]);
-  if (!dossier || !config) return { ok: false, error: "not_found" };
+  if (!dossier || !config || !lead) return { ok: false, error: "not_found" };
   const state = stateOf(dossier);
   if (state.status === "needs_id") return { ok: false, error: "not_matched" };
   const added = requestedSlots(state, config.rules, opts.docTypes);
   if (!added.length) return { ok: false, error: "empty" };
   const slots = [...state.slots, ...added];
-  const labels = added.map((slot) => {
-    const label = slotDisplayLabel(config.rules, slot, opts.lang);
-    return label;
-  });
-  const text = copyFor(opts.lang).chat.documents.requestFiles(labels, opts.note.trim());
-  const sent = await sendDocumentsMessage({
-    tenantId: opts.tenantId,
-    leadId: opts.leadId,
-    text,
-    reason: "documents_request",
-    key: `documents-request-${opts.leadId}-${added.map((slot) => slot.id).join(",")}`,
-  });
-  if (!sent) return { ok: false, error: "no_open_conversation" };
+  const labels = added.map((slot) => slotDisplayLabel(config.rules, slot, opts.lang));
+  const documents = labels.join(", ");
+  const windowClosed = lead.channel.provider === "whatsapp" && whatsAppWindowClosed(lead.lastLeadMessageAt);
+  const templateId = opts.templateId?.trim() ?? "";
+  if (windowClosed && !templateId) return { ok: false, error: "template_required" };
+  let text: string;
+  if (templateId) {
+    const sent = await sendDocumentTemplate({
+      tenantId: opts.tenantId,
+      leadId: opts.leadId,
+      templateId,
+      name: lead.displayName?.trim() || "",
+      documents,
+    });
+    if (!sent.ok) return sent;
+    text = sent.text;
+  } else {
+    text = copyFor(opts.lang).chat.documents.requestFiles(labels, opts.note.trim());
+    const sent = await sendDocumentsMessage({
+      tenantId: opts.tenantId,
+      leadId: opts.leadId,
+      text,
+      reason: "documents_request",
+      key: `documents-request-${opts.leadId}-${added.map((slot) => slot.id).join(",")}`,
+    });
+    if (!sent) return { ok: false, error: "no_open_conversation" };
+  }
   await prisma.dossier.update({
     where: { id: dossier.id },
     data: {

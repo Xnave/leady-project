@@ -7,6 +7,7 @@ import { campaignPageAccess } from "@/lib/campaigns/page-data";
 import { campaignSendWindow, nextCampaignPass } from "@/lib/campaigns/rules";
 import { termsAccepted } from "@/lib/campaigns/settings";
 import { footerPhone, tenantWhatsAppAccount } from "@/lib/campaigns/store";
+import { DOCUMENT_REQUEST_BODY, DOCUMENT_REQUEST_EXAMPLES } from "@/lib/documents/request-template";
 import { getUiLang } from "@/lib/cookies";
 import { prisma } from "@/lib/db";
 import { uiCopy } from "@/lib/ui";
@@ -14,9 +15,11 @@ import { uiCopy } from "@/lib/ui";
 export const dynamic = "force-dynamic";
 
 /** Client campaigns add-on: campaigns (default) and templates tabs. */
-export default async function CampaignsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function CampaignsPage({ searchParams }: { searchParams: Promise<{ tab?: string; new?: string }> }) {
   const { tenantId, settings } = await campaignPageAccess();
-  const tab = (await searchParams).tab === "templates" ? "templates" : "campaigns";
+  const params = await searchParams;
+  const tab = params.tab === "templates" ? "templates" : "campaigns";
+  const documentTemplate = tab === "templates" && params.new === "documents";
   const lang = await getUiLang();
   const ui = uiCopy(lang);
   const run = ui.campaigns.run;
@@ -50,6 +53,12 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
           adPrefixEnabled={settings.adPrefixEnabled}
           business={{ name: tenant?.name ?? "", phone }}
           whatsappPhone={phone || null}
+          startCreating={documentTemplate}
+          initialTitle={documentTemplate ? (lang === "he" ? "בקשת מסמכים" : "Document request") : ""}
+          initialLanguage={documentTemplate ? "he" : undefined}
+          initialBody={documentTemplate ? DOCUMENT_REQUEST_BODY : ""}
+          initialExamples={documentTemplate ? [...DOCUMENT_REQUEST_EXAMPLES] : []}
+          requireDocumentList={documentTemplate}
         />
       </div>
     );

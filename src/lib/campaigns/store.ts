@@ -205,6 +205,8 @@ export async function submitTemplate(opts: {
   actor: string;
   draft: TemplateDraft;
   now?: Date;
+  /** Document-request templates must keep {{2}} as the document list. */
+  requireDocumentList?: boolean;
 }): Promise<SubmitResult> {
   const settings = await loadCampaignSettings(opts.tenantId);
   if (!settings.enabled) return { ok: false, error: "not_enabled" };
@@ -219,7 +221,7 @@ export async function submitTemplate(opts: {
     businessName: tenant.name,
     businessPhone: footerPhone(account),
   });
-  const issues = validateTemplate(opts.draft, composed);
+  const issues = validateTemplate(opts.draft, composed, { requireDocumentList: opts.requireDocumentList });
   if (issues.length > 0) return { ok: false, error: "invalid", issues };
 
   const now = opts.now ?? new Date();

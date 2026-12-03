@@ -35,6 +35,12 @@ export function CampaignTemplates({
   adPrefixEnabled,
   business,
   whatsappPhone,
+  startCreating = false,
+  initialTitle = "",
+  initialLanguage,
+  initialBody = "",
+  initialExamples = [],
+  requireDocumentList = false,
 }: {
   copy: Copy;
   lang: UiLang;
@@ -43,6 +49,14 @@ export function CampaignTemplates({
   business: { name: string; phone: string };
   /** Tenant's own connected number, or null when none is connected. */
   whatsappPhone: string | null;
+  /** Open the new-template form immediately, with the document-request draft. */
+  startCreating?: boolean;
+  initialTitle?: string;
+  initialLanguage?: TemplateLanguage;
+  initialBody?: string;
+  initialExamples?: string[];
+  /** The document list must stay in {{2}}. */
+  requireDocumentList?: boolean;
 }) {
   const [accepted, setAccepted] = useState(initialTermsAccepted);
   const [accepting, setAccepting] = useState(false);
@@ -50,14 +64,14 @@ export function CampaignTemplates({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [title, setTitle] = useState("");
-  const [language, setLanguage] = useState<TemplateLanguage>(lang);
-  const [body, setBody] = useState("");
-  const [examples, setExamples] = useState<string[]>([]);
+  const [title, setTitle] = useState(initialTitle);
+  const [language, setLanguage] = useState<TemplateLanguage>(initialLanguage ?? lang);
+  const [body, setBody] = useState(initialBody);
+  const [examples, setExamples] = useState<string[]>(initialExamples);
   const [touched, setTouched] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(startCreating);
   const [openId, setOpenId] = useState<string | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const formRef = useRef<HTMLElement>(null);
@@ -84,6 +98,15 @@ export function CampaignTemplates({
     if (accepted) void load();
   }, [accepted, load]);
 
+  useEffect(() => {
+    if (!creating || !accepted || !whatsappPhone) return;
+    const id = requestAnimationFrame(() => {
+      formRef.current?.scrollIntoView({ block: "start" });
+      bodyRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [creating, accepted, whatsappPhone]);
+
   const open = templates?.find((t) => t.id === openId) ?? null;
 
   useEffect(() => {
@@ -98,7 +121,7 @@ export function CampaignTemplates({
     () => composeTemplate({ category, language, body }, { adPrefixEnabled, businessName: business.name, businessPhone: business.phone }),
     [language, body, adPrefixEnabled, business.name, business.phone],
   );
-  const issues = validateTemplate(draft, composed);
+  const issues = validateTemplate(draft, composed, { requireDocumentList });
   const vars = templateVariables(body);
 
   function setExample(i: number, value: string) {
@@ -147,7 +170,14 @@ export function CampaignTemplates({
       const res = await fetch("/api/campaigns/templates", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title, category, language, body, examples: examples.slice(0, vars.length) }),
+        body: JSON.stringify({
+          title,
+          category,
+          language,
+          body,
+          examples: examples.slice(0, vars.length),
+          ...(requireDocumentList ? { purpose: "documents" } : {}),
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as { template?: TemplateRow; error?: string; issues?: string[] };
       if (!res.ok || !data.template) {

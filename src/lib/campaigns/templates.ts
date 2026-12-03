@@ -54,7 +54,8 @@ export type TemplateIssue =
   | "example_missing"
   | "variable_at_start"
   | "variable_at_end"
-  | "prefix_in_body";
+  | "prefix_in_body"
+  | "document_list_required";
 
 const VAR_RE = /\{\{\s*(\d+)\s*\}\}/g;
 
@@ -100,7 +101,11 @@ export function composeTemplate(
   };
 }
 
-export function validateTemplate(d: TemplateDraft, composed: ComposedTemplate): TemplateIssue[] {
+export function validateTemplate(
+  d: TemplateDraft,
+  composed: ComposedTemplate,
+  opts?: { requireDocumentList?: boolean },
+): TemplateIssue[] {
   const issues: TemplateIssue[] = [];
   const title = d.title.trim();
   const body = d.body.trim();
@@ -117,6 +122,10 @@ export function validateTemplate(d: TemplateDraft, composed: ComposedTemplate): 
   // {{1}}, {{2}}, ... in order of first appearance, no gaps.
   const vars = templateVariables(body);
   if (vars.some((n, i) => n !== i + 1)) issues.push("variables_not_sequential");
+  // A document request keeps {{2}} as the chosen document list, and {{1}} as the name.
+  if (opts?.requireDocumentList && (vars.includes(2) === false || vars.some((n) => n !== 1 && n !== 2))) {
+    issues.push("document_list_required");
+  }
   if (vars.length > 0) {
     for (let i = 0; i < vars.length; i++) {
       if (!(d.examples[i] ?? "").trim()) {

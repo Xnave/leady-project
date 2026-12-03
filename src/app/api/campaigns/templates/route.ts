@@ -38,6 +38,7 @@ export async function POST(req: Request) {
   const result = await submitTemplate({
     tenantId: access.tenantId,
     actor: actorLabel,
+    requireDocumentList: body.purpose === "documents",
     draft: {
       title: typeof body.title === "string" ? body.title : "",
       body: typeof body.body === "string" ? body.body : "",

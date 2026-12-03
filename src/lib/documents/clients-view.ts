@@ -458,6 +458,8 @@ export type ClientCaseDTO = {
   catalog: { docType: string; label: string; topic: string; open: boolean }[];
   log: CaseFileLog[];
   lastLeadMessageAt: string | null;
+  /** Channel the lead writes on. The 24h window applies to WhatsApp. */
+  channel: string;
   stuckDays: number;
   hasConversation: boolean;
 };
@@ -525,7 +527,10 @@ export async function loadClientCase(opts: {
 }): Promise<ClientCaseDTO | null> {
   const { tenantId, lang } = opts;
   const now = new Date();
-  const lead = await prisma.lead.findFirst({ where: { tenantId, id: opts.key }, select: LEAD_SELECT });
+  const lead = await prisma.lead.findFirst({
+    where: { tenantId, id: opts.key },
+    select: { ...LEAD_SELECT, channel: { select: { provider: true } } },
+  });
   if (!lead) return null;
   // CRM details, when the same person was also synced as a contact.
   const sent = await prisma.campaignSend.findFirst({
@@ -584,6 +589,7 @@ export async function loadClientCase(opts: {
     testOnly: !config?.apiKeyEnc,
     contact: contactView,
     lastLeadMessageAt: lead?.lastLeadMessageAt?.toISOString() ?? null,
+    channel: lead.channel.provider,
     hasConversation: conversations > 0,
     invite: sent ? campaignInvite(sent).invite : null,
   };
