@@ -434,6 +434,7 @@ export type UiCopy = {
     yesterday: string;
   };
   onboard: {
+    tabs: { knowledge: string; business: string; flow: string; digest: string; done: string };
     agentLanguageLegend: string;
     agentLanguageHint: string;
     knowledgeHint: string;

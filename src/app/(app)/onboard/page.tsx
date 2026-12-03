@@ -1,13 +1,15 @@
 import { OnboardWizard } from "@/components/OnboardWizard";
 import { PageHeader } from "@/components/PageHeader";
+import { DigestSettingsForm, type DigestPreview } from "@/components/crm/DigestSettingsForm";
 import { bookingCollectFromFlow } from "@/lib/flow/booking-collect";
 import { resolveBookingStance } from "@/lib/flow/catalog";
 import { prisma } from "@/lib/db";
 import { loadInstanceConfig } from "@/lib/capability-instances";
 import { publicDocumentConfig } from "@/lib/flow/document-config";
 import { parseBookingConfig } from "@/lib/flow/booking-config";
+import { DIGEST_SECTORS, DIGEST_TEMPLATES, digestTemplatePreview, type DigestSector } from "@/lib/crm/digest-templates";
 import { getUiLang } from "@/lib/cookies";
-import { requirePermissionForPage } from "@/lib/tenant-role";
+import { requirePermissionForPage, visibleScreenKeys } from "@/lib/tenant-role";
 import type { FlowDefinition, TalkStage } from "@/lib/flow/types";
 import { uiCopy } from "@/lib/ui";
 
@@ -33,11 +35,64 @@ export default async function OnboardPage() {
     catalogId: agent?.catalogId,
     stage: talk,
   });
+  const screens = await visibleScreenKeys();
+  const digestPreviews = Object.fromEntries(
+    DIGEST_SECTORS.map((sector) => {
+      const template = DIGEST_TEMPLATES[sector];
+      return [sector, { body: digestTemplatePreview(template, tenant.name), footer: template.footer, button: template.button }];
+    }),
+  ) as Record<DigestSector, DigestPreview>;
 
   return (
     <div>
       <PageHeader title={ui.page.setupTitle} blurb={ui.page.setupBlurb} />
       <OnboardWizard
+        digest={screens.includes("digest") ? (
+          <DigestSettingsForm
+            labels={{
+              digestEnabled: ui.crm.digestEnabled,
+              digestHour: ui.crm.digestHour,
+              digestFeatureOff: ui.crm.digestFeatureOff,
+              digestSector: ui.crm.digestSector,
+              digestSectorAuto: ui.crm.digestSectorAuto,
+              digestSectorNames: ui.crm.digestSectorNames,
+              digestConnect: ui.crm.digestConnect,
+              digestConnectOpen: ui.crm.digestConnectOpen,
+              digestConnectedTo: ui.crm.digestConnectedTo,
+              digestDisconnect: ui.crm.digestDisconnect,
+              digestNoPlatformNumber: ui.crm.digestNoPlatformNumber,
+              digestWhatsAppTitle: ui.crm.digestWhatsAppTitle,
+              digestSettingsTitle: ui.crm.digestSettingsTitle,
+              digestStatusOn: ui.crm.digestStatusOn,
+              digestStatusOff: ui.crm.digestStatusOff,
+              digestStepCopy: ui.crm.digestStepCopy,
+              digestStepSend: ui.crm.digestStepSend,
+              digestCopy: ui.crm.digestCopy,
+              digestCopied: ui.crm.digestCopied,
+              digestCodeExpiry: ui.crm.digestCodeExpiry,
+              digestNewCode: ui.crm.digestNewCode,
+              digestRefresh: ui.crm.digestRefresh,
+              digestPreview: ui.crm.digestPreview,
+              digestConnectIntro: ui.crm.digestConnectIntro,
+              alertsTitle: ui.crm.alertsTitle,
+              alertsBlurb: ui.crm.alertsBlurb,
+              alertsEnabled: ui.crm.alertsEnabled,
+              alertApprovals: ui.crm.alertApprovals,
+              alertHandoffs: ui.crm.alertHandoffs,
+              alertsNeedConnect: ui.crm.alertsNeedConnect,
+              quietHoursEnabled: ui.crm.quietHoursEnabled,
+              quietFrom: ui.crm.quietFrom,
+              quietTo: ui.crm.quietTo,
+              quietMode: ui.crm.quietMode,
+              quietModeNames: ui.crm.quietModeNames,
+              save: ui.common.save,
+              saving: ui.common.saving,
+              saved: ui.crm.saved,
+              loadFailed: ui.crm.loadFailed,
+            }}
+            previews={digestPreviews}
+          />
+        ) : null}
         uiLang={lang}
         name={tenant.name}
         phone={tenant.phone ?? ""}

@@ -286,6 +286,13 @@ export const en: UiCopy = {
     yesterday: "Yesterday",
   },
   onboard: {
+    tabs: {
+      knowledge: "A file or notes for the agent",
+      business: "Name, phone, and intro",
+      flow: "What the agent can do",
+      digest: "Morning summary and alerts",
+      done: "A look before you start",
+    },
     agentLanguageLegend: "Agent language",
     agentLanguageHint: "Controls which language the agent replies in chat.",
     knowledgeHint:
@@ -972,9 +979,9 @@ export const en: UiCopy = {
     quietModeNames: { hold: "Send them when off hours end", digest: "Skip them, they're in the daily digest" },
     digestConnected:
       "Done ✅ You'll get a daily summary here of the leads that need you. Reply anytime to get the full list, or send STOP to unsubscribe.",
-    digestCodeInvalid: "That code isn't valid or has expired. Get a new one in Zapidly under Settings > Daily digest.",
+    digestCodeInvalid: "That code isn't valid or has expired. Get a new one in Zapidly on the setup page.",
     digestPhoneTaken: "This number already gets the daily summary for another business.",
-    digestStopped: "You won't get the daily summary or alerts anymore. You can turn it back on in Zapidly settings.",
+    digestStopped: "You won't get the daily summary or alerts anymore. You can turn it back on from Setup in Zapidly.",
     digestFeatureOff: "The WhatsApp digest isn't enabled for this account yet.",
     saved: "Saved",
   },

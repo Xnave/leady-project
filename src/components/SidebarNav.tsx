@@ -23,8 +23,6 @@ const OWNER_ITEMS: { href: string; key: NavKey; countKey?: keyof NavCounts; grou
   { href: "/onboard", key: "setup", group: "manage" },
   { href: "/channels", key: "channels", group: "manage" },
   { href: "/settings/team", key: "team", group: "manage" },
-  { href: "/settings/digest", key: "digest", group: "manage" },
-  { href: "/settings/documents", key: "documents", group: "manage" },
 ];
 
 const STAFF_ITEMS: { href: string; key: NavKey; adminOnly?: boolean }[] = [

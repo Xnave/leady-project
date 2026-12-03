@@ -8441,3 +8441,32 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
   .team-member-role { display: none; }
   .team-perm-grid { grid-template-columns: 1fr; }
 }
+
+.settings-workspace { container-type: inline-size; }
+.settings-shell {
+  display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 470px;
+  border: 1px solid var(--line); border-radius: 13px; background: var(--card); overflow: hidden;
+}
+.settings-nav {
+  display: flex; flex-direction: column; gap: 4px; padding: 13px;
+  border-inline-end: 1px solid var(--line); background: var(--bg);
+}
+.settings-nav button {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 10px;
+  border: 1px solid transparent; border-radius: 8px; background: transparent;
+  color: var(--muted); font: inherit; text-align: start; cursor: pointer;
+}
+.settings-nav button.selected { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
+.settings-nav button > span { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.settings-nav strong { color: var(--text); font-size: var(--fs-xs); }
+.settings-nav button.selected strong { color: var(--accent); }
+.settings-nav small { overflow: hidden; color: var(--muted); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.settings-nav button > svg:last-child { flex: 0 0 auto; opacity: .5; transform: rotate(-90deg); }
+[dir="rtl"] .settings-nav button > svg:last-child { transform: rotate(90deg); }
+.settings-content { min-width: 0; padding: 18px 20px 24px; }
+@container (max-width: 760px) {
+  .settings-shell { grid-template-columns: 1fr; }
+  .settings-nav { display: grid; grid-template-columns: 1fr 1fr; border-inline-end: 0; border-bottom: 1px solid var(--line); }
+  .settings-nav button > svg:last-child { display: none; }
+  .settings-content { padding: 16px; }
+}
