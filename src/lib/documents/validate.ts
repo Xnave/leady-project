@@ -437,6 +437,31 @@ export function reopenReturnedSlots(
   };
 }
 
+/** Advisor recorded that these missing slots are already in hand. No customer file is stored. */
+export function receiveAdvisorSlots(slots: SlotState[], slotIds: string[]): SlotState[] {
+  const ids = new Set(slotIds);
+  return slots.map((slot) => {
+    if (!ids.has(slot.id) || slot.status === "uploaded") return slot;
+    return {
+      ...slot,
+      status: "uploaded" as const,
+      remoteId: slot.remoteId || `advisor:${slot.id}`,
+      filename: slot.filename || "advisor",
+      lastReason: "",
+      ...(slot.months?.length ? { coveredMonths: slot.months } : {}),
+    };
+  });
+}
+
+/** Advisor asked the customer for these slots. An approved slot stays approved. */
+export function flagRequestedSlots(slots: SlotState[], slotIds: string[]): SlotState[] {
+  const ids = new Set(slotIds);
+  return slots.map((slot) => {
+    if (!ids.has(slot.id) || slot.requested) return slot;
+    return { ...slot, requested: true };
+  });
+}
+
 export function commitSlot(
   state: DossierState,
   slotId: string,

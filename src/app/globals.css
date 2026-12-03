@@ -7258,8 +7258,7 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
 .cl-log-ico .crm-i { width: 12px; height: 12px; }
 .cl-log-ico.rejected { background: color-mix(in srgb, #e2b340 22%, var(--card)); color: #e2b340; }
 .cl-log-ico.stored,
-.cl-log-ico.requested,
-.cl-log-ico.received { background: var(--bg-sunken); color: var(--muted); }
+.cl-log-ico.requested { background: var(--bg-sunken); color: var(--muted); }
 .cl-doc-file {
   width: 36px;
   height: 36px;
@@ -7280,6 +7279,21 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
   white-space: nowrap;
 }
 .cl-doc-flag .crm-i { width: 16px; height: 16px; padding: 2px; border: 1.5px solid currentColor; border-radius: 50%; }
+.cl-doc-upload {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.cl-doc-upload input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.cl-doc-upload:hover { background: var(--card-hover); }
 .cl-doc-receive, .cl-doc-ask {
   min-height: 30px;
   padding: 0 10px;

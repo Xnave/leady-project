@@ -45,6 +45,8 @@ import { slotNeedsUpload, SMART_NPV_HOST, SmartNpvAuthError, smartClientFor, typ
 import {
   activeStageOf,
   commitSlot,
+  flagRequestedSlots,
+  receiveAdvisorSlots,
   dossierDone,
   extraPayslipSlotIds,
   formatStatementMonth,
@@ -880,6 +882,7 @@ export function mergeSlots(previous: SlotState[], next: Slot[]): SlotState[] {
       remoteId: previous.remoteId,
       filename: previous.filename,
       ...(previous.coveredMonths?.length ? { coveredMonths: previous.coveredMonths } : {}),
+      ...(previous.requested ? { requested: true } : {}),
     };
   });
   for (const slot of previous) {
@@ -3403,4 +3406,176 @@ export async function requestDocuments(opts: {
   });
   await safeRefreshLeadState(opts.tenantId, opts.leadId);
   return { ok: true, text };
+}
+
+async function loadOpenDossier(tenantId: string, leadId: string) {
+  const dossier = await prisma.dossier.findFirst({
+    where: { tenantId, leadId },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!dossier) return null;
+  return { dossier, state: stateOf(dossier) };
+}
+
+/**
+ * The advisor marks checklist rows as already received. The slots close without
+ * a customer file, and the activity log keeps one line.
+ */
+export async function acceptAdvisorDocuments(opts: {
+  tenantId: string;
+  leadId: string;
+  slotIds: string[];
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const loaded = await loadOpenDossier(opts.tenantId, opts.leadId);
+  if (!loaded) return { ok: false, error: "not_found" };
+  const { dossier, state } = loaded;
+  const wanted = new Set(opts.slotIds);
+  const targets = state.slots.filter((slot) => wanted.has(slot.id) && slot.status !== "uploaded");
+  if (!targets.length) return { ok: false, error: "empty" };
+  const slots = receiveAdvisorSlots(state.slots, targets.map((slot) => slot.id));
+  await prisma.dossier.update({
+    where: { id: dossier.id },
+    data: {
+      slots: slots as unknown as Prisma.InputJsonValue,
+      status: dossierDone(slots) ? "complete" : "gathering",
+      activeStage: activeStageOf(slots),
+    },
+  });
+  await prisma.leadDocument.create({
+    data: {
+      tenantId: opts.tenantId,
+      leadId: opts.leadId,
+      dossierId: dossier.id,
+      docType: targets[0]?.docType ?? "",
+      status: "received",
+      remoteId: `advisor:${targets[0]?.id ?? "received"}`,
+      validation: { event: "advisor_received", slotIds: targets.map((slot) => slot.id) },
+    },
+  });
+  await safeRefreshLeadState(opts.tenantId, opts.leadId);
+  return { ok: true };
+}
+
+/**
+ * The advisor attaches a file to a row already marked received. The bytes stay
+ * here so the file can be opened, and a live tenant also sends them to Smart NPV.
+ */
+export async function attachAdvisorFile(opts: {
+  tenantId: string;
+  leadId: string;
+  slotIds: string[];
+  filename: string;
+  mime: string;
+  bytes: Buffer;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const refined = refineDocumentMeta({ mime: opts.mime, filename: opts.filename, bytes: opts.bytes });
+  if (!isUploadableFile(refined.mime, refined.filename)) return { ok: false, error: "unsupported_type" };
+  if (opts.bytes.length > MAX_BYTES) return { ok: false, error: "too_large" };
+  const [config, loaded, lead] = await Promise.all([
+    readConfig(opts.tenantId),
+    loadOpenDossier(opts.tenantId, opts.leadId),
+    prisma.lead.findFirst({
+      where: { tenantId: opts.tenantId, id: opts.leadId },
+      select: { externalUserId: true, fields: true },
+    }),
+  ]);
+  if (!loaded || !config || !lead) return { ok: false, error: "not_found" };
+  const wanted = new Set(opts.slotIds);
+  const slot = loaded.state.slots.find((item) => wanted.has(item.id) && item.status === "uploaded");
+  if (!slot) return { ok: false, error: "empty" };
+  const storedName = refined.filename || opts.filename || "file";
+  const remoteId = `local:${storedName}`;
+  const fields = (lead.fields ?? {}) as Record<string, unknown>;
+  const phone = typeof fields.phone === "string" && fields.phone ? fields.phone : lead.externalUserId;
+  if (!isTestLead(config, phone) && loaded.state.smartClientId) {
+    try {
+      const client = smartClientFor({ baseUrl: config.baseUrl, apiKey: documentApiKey(config) });
+      await client.upload({
+        clientId: loaded.state.smartClientId,
+        docType: slot.docType,
+        filename: storedName,
+        mime: refined.mime,
+        bytes: opts.bytes,
+      });
+    } catch (err) {
+      warnDocuments("documents.manual_upload_failed", {
+        filename: storedName,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  const slots = commitSlot(loaded.state, slot.id, remoteId, storedName);
+  await prisma.dossier.update({
+    where: { id: loaded.dossier.id },
+    data: {
+      slots: slots as unknown as Prisma.InputJsonValue,
+      status: dossierDone(slots) ? "complete" : "gathering",
+      activeStage: activeStageOf(slots),
+    },
+  });
+  await prisma.leadDocument.create({
+    data: {
+      tenantId: opts.tenantId,
+      leadId: opts.leadId,
+      dossierId: loaded.dossier.id,
+      docType: slot.docType,
+      filename: storedName,
+      mime: refined.mime || "application/pdf",
+      status: "uploaded",
+      remoteId,
+      bytesEnc: encryptBytes(opts.bytes),
+      validation: { accepted: true, slotId: slot.id, manual: true },
+    },
+  });
+  await safeRefreshLeadState(opts.tenantId, opts.leadId);
+  return { ok: true };
+}
+
+/**
+ * The advisor asks again for rows already on the checklist. Those slots are
+ * marked requested, the customer gets one message, and the activity log records it.
+ */
+export async function askAdvisorDocuments(opts: {
+  tenantId: string;
+  leadId: string;
+  slotIds: string[];
+  lang: "en" | "he";
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const [config, loaded] = await Promise.all([
+    readConfig(opts.tenantId),
+    loadOpenDossier(opts.tenantId, opts.leadId),
+  ]);
+  if (!loaded || !config) return { ok: false, error: "not_found" };
+  const { dossier, state } = loaded;
+  const wanted = new Set(opts.slotIds);
+  const targets = state.slots.filter((slot) => wanted.has(slot.id) && !slot.requested);
+  if (!targets.length) return { ok: false, error: "empty" };
+  const labels = [...new Set(targets.map((slot) => slotDisplayLabel(config.rules, slot, opts.lang)))];
+  const text = copyFor(opts.lang).chat.documents.requestFiles(labels, "");
+  const sent = await sendDocumentsMessage({
+    tenantId: opts.tenantId,
+    leadId: opts.leadId,
+    text,
+    reason: "documents_request",
+    key: `documents-ask-${opts.leadId}-${targets.map((slot) => slot.id).join(",")}`,
+  });
+  if (!sent) return { ok: false, error: "no_open_conversation" };
+  const slots = flagRequestedSlots(state.slots, targets.map((slot) => slot.id));
+  await prisma.dossier.update({
+    where: { id: dossier.id },
+    data: { slots: slots as unknown as Prisma.InputJsonValue },
+  });
+  await prisma.leadDocument.create({
+    data: {
+      tenantId: opts.tenantId,
+      leadId: opts.leadId,
+      dossierId: dossier.id,
+      docType: targets[0]?.docType ?? "",
+      status: "requested",
+      remoteId: `advisor:ask:${targets[0]?.id ?? "ask"}`,
+      validation: { event: "advisor_requested", slotIds: targets.map((slot) => slot.id) },
+    },
+  });
+  await safeRefreshLeadState(opts.tenantId, opts.leadId);
+  return { ok: true };
 }

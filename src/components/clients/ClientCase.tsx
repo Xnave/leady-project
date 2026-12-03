@@ -12,6 +12,7 @@ import { crmApi } from "@/components/crm/crm-client";
 import { absTime, initials, relTime } from "@/components/crm/format";
 import type { LeadViewDTO } from "@/lib/crm/view";
 import type { CaseDocRow, CaseFileLog, CaseWave, ClientCaseDTO } from "@/lib/documents/clients-view";
+import { supportedFileAccept } from "@/lib/documents/file-types";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 
 type Viewer = { files: { href: string; mime: string; label: string }[]; index: number };
@@ -304,7 +305,7 @@ function avatarTone(name: string): (typeof AVATAR_TONES)[number] {
   return AVATAR_TONES[hash % AVATAR_TONES.length];
 }
 
-function DocRow({ row, ui, when, received, asked, returning, picked, note, onPick, onNote, onView, onReceive, onRequest }: {
+function DocRow({ row, ui, when, received, asked, returning, picked, note, busy, onPick, onNote, onView, onReceive, onRequest, onUpload }: {
   row: CaseDocRow;
   ui: UiCopy;
   when: string;
@@ -313,11 +314,13 @@ function DocRow({ row, ui, when, received, asked, returning, picked, note, onPic
   returning: boolean;
   picked: boolean;
   note: string;
+  busy: boolean;
   onPick: () => void;
   onNote: (value: string) => void;
   onView: () => void;
   onReceive: () => void;
   onRequest: () => void;
+  onUpload: (file: File) => void;
 }) {
   const t = ui.clientsUi.detail;
   const issue = Boolean(row.reason) && !received;
@@ -353,14 +356,29 @@ function DocRow({ row, ui, when, received, asked, returning, picked, note, onPic
                   <button type="button" className="cl-doc-view" onClick={onView}>
                     {row.files.length > 1 ? fillUi(t.files, { n: row.files.length }) : t.view}
                   </button>
-                ) : null}
+                ) : (
+                  <label className="cl-doc-upload">
+                    {t.uploadFile}
+                    <input
+                      type="file"
+                      accept={supportedFileAccept()}
+                      disabled={busy}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (file) onUpload(file);
+                      }}
+                    />
+                  </label>
+                )}
+                {asked ? null : (
+                  <button type="button" className="cl-doc-ask" disabled={busy} onClick={onRequest}>{t.askMark}</button>
+                )}
               </>
-            ) : asked ? (
-              <span className="cl-doc-wait"><Icon name="clock" small />{t.requestSent}</span>
             ) : (
               <>
-                <button type="button" className="cl-doc-receive" onClick={onReceive}>{t.markReceived}</button>
-                <button type="button" className="cl-doc-ask" onClick={onRequest}>{t.askMark}</button>
+                {asked ? <span className="cl-doc-wait"><Icon name="clock" small />{t.askedLabel}</span> : null}
+                <button type="button" className="cl-doc-receive" disabled={busy} onClick={onReceive}>{t.markReceived}</button>
               </>
             )}
           </span>
@@ -424,9 +442,6 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [requesting, setRequesting] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
-  const [markedReceived, setMarkedReceived] = useState<Record<string, true>>({});
-  const [askedIds, setAskedIds] = useState<Record<string, true>>({});
-  const [acts, setActs] = useState<CaseFileLog[]>([]);
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [reply, setReply] = useState("");
   const [mounted, setMounted] = useState(false);
@@ -643,22 +658,6 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
     return hit ? relTime(hit.at, lang, nowDate) : "";
   }
 
-  function noteAct(row: CaseDocRow, kind: "requested" | "received") {
-    setActs((current) => [
-      {
-        id: `${kind}-${row.id}-${Date.now()}`,
-        label: row.label,
-        filename: "",
-        status: kind,
-        reason: "",
-        at: new Date().toISOString(),
-        href: "",
-        mime: "",
-      },
-      ...current,
-    ]);
-  }
-
   function waveBody(wave: CaseWave) {
     return wave.topics.map((topic) => {
       const uploaded = topic.rows.filter((row) => row.status === "uploaded").length;
@@ -675,11 +674,12 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
               row={row}
               ui={ui}
               when={whenOf(row)}
-              received={row.status === "uploaded" || row.id in markedReceived}
-              asked={row.requested || row.id in askedIds}
+              received={row.status === "uploaded"}
+              asked={row.requested}
               returning={returning}
               picked={row.id in notes}
               note={notes[row.id] ?? ""}
+              busy={busy !== null}
               onPick={() =>
                 setNotes((currentNotes) => {
                   const next = { ...currentNotes };
@@ -691,17 +691,27 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
               onNote={(value) => setNotes((currentNotes) => ({ ...currentNotes, [row.id]: value }))}
               onView={() => view(row)}
               onReceive={() => {
-                setMarkedReceived((current) => ({ ...current, [row.id]: true }));
-                noteAct(row, "received");
+                if (!data.leadId) return;
+                void run("receive", `/api/leads/${data.leadId}/documents/receive`, { slotIds: row.slotIds }, d.journalMarked);
               }}
               onRequest={() => {
-                if (!data.leadId || !row.docType) return;
-                const leadId = data.leadId;
-                const docType = row.docType;
-                void run("ask", `/api/leads/${leadId}/documents/request`, { docTypes: [docType], note: "" }, d.requestSent, () => {
-                  setAskedIds((current) => ({ ...current, [row.id]: true }));
-                  noteAct(row, "requested");
-                });
+                if (!data.leadId) return;
+                void run("ask", `/api/leads/${data.leadId}/documents/ask`, { slotIds: row.slotIds }, d.requestSent);
+              }}
+              onUpload={(file) => {
+                if (!data.leadId) return;
+                const body = new FormData();
+                for (const id of row.slotIds) body.append("slotIds", id);
+                body.set("file", file);
+                setBusy("upload");
+                setFlash(null);
+                void fetch(`/api/leads/${data.leadId}/documents/upload`, { method: "POST", body })
+                  .then((res) => res.ok)
+                  .catch(() => false)
+                  .then((ok) => {
+                    setBusy(null);
+                    done(ok, d.uploadSaved);
+                  });
               }}
             />
           ))}
@@ -727,7 +737,7 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
           return (
             <li key={item.id} className={`cl-log-item ${item.status}`}>
               <span className={`cl-log-ico ${item.status}`} aria-hidden="true">
-                <Icon name={item.status === "rejected" ? "alert" : item.status === "uploaded" ? "check" : "clock"} small />
+                <Icon name={item.status === "rejected" ? "alert" : item.status === "requested" || item.status === "stored" ? "clock" : "check"} small />
               </span>
               <span className="cl-log-main">
                 <span className="cl-log-top">
@@ -761,7 +771,10 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
       <header className="cl-case-head">
         <span className={`cl-avatar lg ${avatarTone(data.name)}`} aria-hidden="true">{initials(data.name)}</span>
         <div className="cl-case-id">
-          <h1><bdi>{data.name}</bdi></h1>
+          <h1>
+            <bdi>{data.name}</bdi>
+            <CaseChip data={data} ui={ui} />
+          </h1>
           <p className="cl-case-meta">
             {phone ? (
               <span className="cl-contact">
@@ -797,7 +810,6 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
               {ui.nav.inbox}
             </Link>
           ) : null}
-          <CaseChip data={data} ui={ui} />
         </span>
       </header>
 
@@ -889,7 +901,7 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
               ))}
           </p>
         ) : null}
-        <section className="cl-log" aria-label={d.journal}>{fileLog([...acts, ...data.log])}</section>
+        <section className="cl-log" aria-label={d.journal}>{fileLog(data.log)}</section>
         {data.contact && (data.contact.dealDate || data.contact.fields.length) ? (
           <section className="cl-crm" aria-labelledby="cl-crm-title">
             <h3 id="cl-crm-title">{d.fileDetails}</h3>
