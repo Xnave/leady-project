@@ -5,14 +5,14 @@ import { getUiLang } from "@/lib/cookies";
 import { MORTGAGE_RULES } from "@/lib/documents/mortgage-rules";
 import { publicDocumentConfig } from "@/lib/flow/document-config";
 import { prisma } from "@/lib/db";
-import { requireTenantRoleForPage } from "@/lib/tenant-role";
+import { requirePermissionForPage } from "@/lib/tenant-role";
 import { uiCopy } from "@/lib/ui";
 import type { FlowDefinition, TalkStage } from "@/lib/flow/types";
 
 export const dynamic = "force-dynamic";
 
 export default async function DocumentsSettingsPage() {
-  const { tenantId } = await requireTenantRoleForPage("manager");
+  const { tenantId } = await requirePermissionForPage("documents");
   const lang = await getUiLang();
   const ui = uiCopy(lang);
   const [config, agent] = await Promise.all([

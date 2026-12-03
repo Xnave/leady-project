@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { attachAdvisorFile } from "@/lib/documents/dossier";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 
 /** Advisor adds a file to a row already marked received. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("documents.request");
   if (access instanceof Response) return access;
   const { id: leadId } = await params;
   const form = await req.formData().catch(() => null);

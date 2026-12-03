@@ -7,14 +7,14 @@ import { loadInstanceConfig } from "@/lib/capability-instances";
 import { publicDocumentConfig } from "@/lib/flow/document-config";
 import { parseBookingConfig } from "@/lib/flow/booking-config";
 import { getUiLang } from "@/lib/cookies";
-import { requireTenantRoleForPage } from "@/lib/tenant-role";
+import { requirePermissionForPage } from "@/lib/tenant-role";
 import type { FlowDefinition, TalkStage } from "@/lib/flow/types";
 import { uiCopy } from "@/lib/ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function OnboardPage() {
-  const { tenantId } = await requireTenantRoleForPage("manager");
+  const { tenantId } = await requirePermissionForPage("setup");
   const lang = await getUiLang();
   const ui = uiCopy(lang);
   const tenant = await prisma.tenant.findFirst({ where: { id: tenantId } });

@@ -5,7 +5,7 @@ import { isFollowUpReason, isPipelineStage } from "@/lib/crm/types";
 import { loadWonLabel } from "@/lib/crm/won-label";
 import { logCrmPerf } from "@/lib/perf";
 import { requireTenantIdForPage } from "@/lib/tenant";
-import { canManageTenant } from "@/lib/tenant-role";
+import { actorHasPermission } from "@/lib/tenant-role";
 import { campaignsEnabled } from "@/lib/campaigns/store";
 import { uiCopy } from "@/lib/ui";
 
@@ -66,7 +66,7 @@ export default async function LeadsPage({
     ms: Date.now() - started,
   });
 
-  const canSendCampaign = (await canManageTenant()) && (await campaignsEnabled(tenantId));
+  const canSendCampaign = (await actorHasPermission("campaigns.send")) && (await campaignsEnabled(tenantId));
 
   return (
     <LeadsList

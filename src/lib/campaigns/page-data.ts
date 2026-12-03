@@ -2,14 +2,14 @@ import { redirect } from "next/navigation";
 import { getConnector } from "@/lib/client-sources/registry";
 import { prisma } from "@/lib/db";
 import { formatPhoneDisplay } from "@/lib/leads";
-import { requireTenantRoleForPage } from "@/lib/tenant-role";
+import { requirePermissionForPage } from "@/lib/tenant-role";
 import type { UiLang } from "@/lib/ui";
 import { loadCampaignSettings, tenantWhatsAppAccount } from "./store";
 import { expectedParamCount } from "./manage";
 
 /** Owner/admin page guard. Templates stay available when the campaigns add-on is off. */
 export async function templatePageAccess() {
-  const access = await requireTenantRoleForPage("manager");
+  const access = await requirePermissionForPage("campaigns");
   const settings = await loadCampaignSettings(access.tenantId);
   return { ...access, settings };
 }

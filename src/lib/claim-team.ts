@@ -47,6 +47,13 @@ export async function claimPendingTeamInvites(
       // Leave pending row for a later retry.
       continue;
     }
+    if (row.roleId) {
+      await prisma.tenantMemberRole.upsert({
+        where: { tenantId_clerkUserId: { tenantId: row.tenantId, clerkUserId: userId } },
+        create: { tenantId: row.tenantId, clerkUserId: userId, roleId: row.roleId },
+        update: { roleId: row.roleId },
+      });
+    }
     await prisma.teamPendingInvite.delete({ where: { id: row.id } });
   }
 

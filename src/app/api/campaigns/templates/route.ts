@@ -3,10 +3,10 @@ import { resolveStaffActor } from "@/lib/admin-decisions";
 import { listTemplates, refreshPendingTemplates, submitTemplate } from "@/lib/campaigns/store";
 import { whatsAppPaymentForTenant } from "@/lib/channels/whatsapp-payment";
 import { TEMPLATE_CATEGORIES, TEMPLATE_LANGUAGES, type TemplateLanguage } from "@/lib/campaigns/templates";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 
 async function gate() {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("campaigns.send");
   return access;
 }
 

@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { getUiLang } from "@/lib/cookies";
 import { hasClientsScreen } from "@/lib/documents/clients-nav";
 import { isClientTab, listClientCases, loadClientCase } from "@/lib/documents/clients-view";
-import { requireTenantRoleForPage } from "@/lib/tenant-role";
+import { requirePermissionForPage } from "@/lib/tenant-role";
 import { uiCopy } from "@/lib/ui";
 import { ClientsScreen, type ClientsQuery } from "./ClientsScreen";
 
@@ -15,7 +15,7 @@ function one(params: Params, key: string): string {
 
 /** /clients and /clients/[key] render the same split screen; the key picks the open client. */
 export async function renderClients(searchParams: Params, key: string | null) {
-  const { tenantId } = await requireTenantRoleForPage("manager");
+  const { tenantId } = await requirePermissionForPage("clients");
   if (!(await hasClientsScreen(tenantId))) redirect("/");
   const lang = await getUiLang();
   const ui = uiCopy(lang);

@@ -75,6 +75,7 @@ describe("requireTenantRole", () => {
       tenantId: "t1",
       role: "owner",
       platformAdmin: false,
+      userId: "user_owner",
     });
   });
 
@@ -111,21 +112,21 @@ describe("requireTenantRole", () => {
 });
 
 describe("config routes are role-gated", () => {
-  const gated: [string, "manager" | "platform"][] = [
-    ["ops/agent", "platform"],
-    ["ops/preview", "platform"],
-    ["tenant/capability-instances", "platform"],
-    ["onboard", "manager"],
-    ["onboard/extract", "manager"],
-    ["hookmyapp/onboard", "manager"],
-    ["hookmyapp/sync", "manager"],
-    ["channels/zernio/connect", "manager"],
-    ["channels/zernio/callback", "manager"],
+  const gated: [string, string][] = [
+    ["ops/agent", 'tenantRoleOr403("platform")'],
+    ["ops/preview", 'tenantRoleOr403("platform")'],
+    ["tenant/capability-instances", 'tenantRoleOr403("platform")'],
+    ["onboard", 'tenantPermissionOr403("setup")'],
+    ["onboard/extract", 'tenantPermissionOr403("setup")'],
+    ["hookmyapp/onboard", 'tenantPermissionOr403("setup")'],
+    ["hookmyapp/sync", 'tenantPermissionOr403("setup")'],
+    ["channels/zernio/connect", 'tenantPermissionOr403("channels.manage")'],
+    ["channels/zernio/callback", 'tenantPermissionOr403("channels.manage")'],
   ];
-  for (const [route, level] of gated) {
-    it(`${route} requires ${level}`, () => {
+  for (const [route, gate] of gated) {
+    it(`${route} requires ${gate}`, () => {
       const src = readFileSync(path.join(process.cwd(), "src/app/api", route, "route.ts"), "utf8");
-      expect(src).toContain(`tenantRoleOr403("${level}")`);
+      expect(src).toContain(gate);
     });
   }
 });

@@ -630,6 +630,52 @@ export type UiCopy = {
     loadFailed: string;
     empty: string;
     inviteClaimOnSignIn: string;
+    pageEyebrow: string;
+    viewAsRole: string;
+    viewingAs: string;
+    exitPreview: string;
+    rolesStat: string;
+    pendingMark: string;
+    roleCards: Record<"owner" | "admin" | "member", { body: string; meta: string }>;
+    overviewEyebrow: string;
+    overviewTitle: string;
+    overviewBody: string;
+    activeMembers: string;
+    pendingStat: string;
+    pendingReady: string;
+    pendingWaiting: string;
+    invitedShort: string;
+    inviteTitle: string;
+    inviteHint: string;
+    peopleEyebrow: string;
+    peopleTitle: string;
+    peopleHint: string;
+    search: string;
+    shownCount: string;
+    roleColumn: string;
+    noMatches: string;
+    rolesEyebrow: string;
+    rolesTitle: string;
+    manageRoles: string;
+    closeRoles: string;
+    createRole: string;
+    pickRole: string;
+    newRoleHint: string;
+    roleName: string;
+    saveRole: string;
+    deleteRole: string;
+    roleLocked: string;
+    roleInUse: string;
+    screensLegend: string;
+    actionsLegend: string;
+    screenLabels: Record<
+      "home" | "inbox" | "leads" | "clients" | "agent" | "campaigns" | "setup" | "channels" | "team" | "digest" | "documents",
+      string
+    >;
+    actionLabels: Record<
+      "crm.reply" | "crm.decide" | "channels.manage" | "team.invite" | "team.roles" | "campaigns.send" | "documents.request" | "agent.edit",
+      string
+    >;
   };
   crm: CrmCopy;
   legal: {

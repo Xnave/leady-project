@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 import { ensureZernioProfile } from "@/lib/channels/zernio-connect";
 import { zernioConfigured, zernioConnectUrl, type ZernioPlatform } from "@/lib/zernio";
 import { appOrigin } from "@/lib/request-url";
@@ -10,7 +10,7 @@ function parsePlatform(value: unknown): ZernioPlatform {
 }
 
 export async function POST(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("channels.manage");
   if (access instanceof Response) return access;
   const { tenantId } = access;
   if (!zernioConfigured()) {

@@ -1,4 +1,5 @@
 import { EnsureActiveOrg } from "@/components/EnsureActiveOrg";
+import { RolePreviewBar } from "@/components/RolePreviewBar";
 import { SidebarNav } from "@/components/SidebarNav";
 import { TopBar } from "@/components/shell/TopBar";
 import { adminBypass, impersonatedTenantId, isAdminSession } from "@/lib/admin";
@@ -7,10 +8,18 @@ import { getUiLang, getUiTheme } from "@/lib/cookies";
 import { getNavCounts } from "@/lib/nav-counts";
 import { hasClientsScreen } from "@/lib/documents/clients-nav";
 import { loadPlanUsage, type PlanUsage } from "@/lib/plan-usage";
-import { canManageTeamNav } from "@/lib/team";
 import { getTenantShell, requireTenantId } from "@/lib/tenant";
-import { canManageTenant } from "@/lib/tenant-role";
+import { activeRolePreview, visibleScreenKeys } from "@/lib/tenant-role";
 import { uiCopy } from "@/lib/ui";
+
+function rolePreviewLabel(role: { name: string; key: string }, ui: ReturnType<typeof uiCopy>): string {
+  const named = role.name.trim();
+  if (named) return named;
+  if (role.key === "owner") return ui.team.roleOwner;
+  if (role.key === "admin") return ui.team.roleAdmin;
+  if (role.key === "member") return ui.team.roleMember;
+  return role.key;
+}
 
 export async function AppShell({ children }: { children: React.ReactNode }) {
   const lang = await getUiLang();
@@ -22,28 +31,26 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
 
   let counts = null;
   let tenantName: string | null = null;
-  let showTeam = false;
-  let showSettings = false;
-  let showClients = false;
-  let showCampaigns = false;
+  let screens: string[] | null = null;
+  let clientsConnected = false;
   let planUsage: PlanUsage | null = null;
+  let previewLabel: string | null = null;
   try {
     const tenantId = await requireTenantId();
-    const [nav, shell, team, manager, clients, usage] = await Promise.all([
+    const [nav, shell, keys, clients, usage, preview] = await Promise.all([
       getNavCounts(tenantId),
       getTenantShell(tenantId),
-      canManageTeamNav(tenantId),
-      canManageTenant(),
+      visibleScreenKeys(),
       hasClientsScreen(tenantId),
       loadPlanUsage(tenantId),
+      activeRolePreview(),
     ]);
     counts = nav;
     tenantName = shell?.name ?? null;
-    showTeam = team;
-    showSettings = manager;
-    showClients = manager && clients;
-    showCampaigns = manager;
+    screens = actingId ? keys.filter((key) => key !== "team") : keys;
+    clientsConnected = clients;
     planUsage = usage;
+    previewLabel = preview ? rolePreviewLabel(preview, ui) : null;
   } catch {
     counts = null;
   }
@@ -55,10 +62,8 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
         ui={ui}
         admin={admin}
         counts={counts}
-        showTeam={showTeam}
-        showSettings={showSettings}
-        showClients={showClients}
-        showCampaigns={showCampaigns}
+        screens={screens}
+        clientsConnected={clientsConnected}
         showAccount={clerkOn}
         planUsage={planUsage}
       />
@@ -70,6 +75,9 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
           tenantName={tenantName}
           isActing={Boolean(actingId)}
         />
+        {previewLabel ? (
+          <RolePreviewBar viewing={ui.team.viewingAs.replace("{role}", previewLabel)} exitLabel={ui.team.exitPreview} />
+        ) : null}
         <main className="main">{children}</main>
       </div>
     </div>

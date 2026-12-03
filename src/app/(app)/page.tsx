@@ -11,7 +11,7 @@ import { loadWonLabel } from "@/lib/crm/won-label";
 import { hasClientsScreen } from "@/lib/documents/clients-nav";
 import { getClerkUser } from "@/lib/clerk-auth";
 import { requireTenantIdForPage } from "@/lib/tenant";
-import { canManageTenant } from "@/lib/tenant-role";
+import { actorHasPermission } from "@/lib/tenant-role";
 import { fillUi, uiCopy, type UiCopy, type UiLang } from "@/lib/ui";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +31,7 @@ export default async function HomePage() {
   const lang = await getUiLang();
   const ui = uiCopy(lang);
   const now = new Date();
-  const [tenant, liveChannel, manager, wonLabel, instances, showClients, clerkUser] = await Promise.all([
+  const [tenant, liveChannel, canSetup, canClients, wonLabel, instances, showClients, clerkUser] = await Promise.all([
     prisma.tenant.findFirst({ where: { id: tenantId }, select: { name: true, intro: true, timezone: true } }),
     prisma.channelConnection.findFirst({
       where: {
@@ -41,7 +41,8 @@ export default async function HomePage() {
       },
       select: { id: true },
     }),
-    canManageTenant(),
+    actorHasPermission("setup"),
+    actorHasPermission("clients"),
     loadWonLabel(tenantId, ui),
     loadCapabilityInstances(tenantId),
     hasClientsScreen(tenantId),
@@ -56,7 +57,7 @@ export default async function HomePage() {
   const caps = [...new Set(instances.filter((i) => i.enabled).map((i) => i.capabilityId))];
   const showUpcoming = caps.some((c) => c === "booking" || c === "reservations") || data.upcoming.length > 0;
   const upcomingTitle = (caps.length === 1 && ui.home.upcomingByCapability[caps[0]]) || ui.home.upcomingTitle;
-  const showClientsNeeds = manager && showClients && data.clientsNeedsCount > 0;
+  const showClientsNeeds = canClients && showClients && data.clientsNeedsCount > 0;
 
   const journey = [
     { href: "/onboard", label: ui.home.stepSetup, done: !needsSetup },
@@ -66,9 +67,9 @@ export default async function HomePage() {
   ];
 
   const cta =
-    manager && !hasChannel
+    canSetup && !hasChannel
       ? { href: "/channels", label: ui.home.ctaConnect }
-      : manager && needsSetup
+      : canSetup && needsSetup
         ? { href: "/onboard", label: ui.nav.setup }
         : null;
 
@@ -116,7 +117,7 @@ export default async function HomePage() {
         </div>
       </header>
 
-      {manager && setupIncomplete ? (
+      {canSetup && setupIncomplete ? (
         <div className="home-reveal" style={{ "--i": 1 } as CSSProperties}>
           <SetupJourney ui={ui} steps={journey} />
         </div>

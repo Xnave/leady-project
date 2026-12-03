@@ -16,7 +16,7 @@ import { FACEBOOK_CONNECT_COOKIE } from "@/lib/channels/facebook-connect";
 import { whatsAppPaymentForTenant } from "@/lib/channels/whatsapp-payment";
 import { getUiLang } from "@/lib/cookies";
 import { prisma } from "@/lib/db";
-import { requireTenantRoleForPage } from "@/lib/tenant-role";
+import { requirePermissionForPage } from "@/lib/tenant-role";
 import { fillUi, uiCopy } from "@/lib/ui";
 import { zernioConfigured } from "@/lib/zernio";
 
@@ -38,7 +38,7 @@ export default async function ChannelsPage({
   searchParams: Promise<{ connected?: string; error?: string; facebookPages?: string }>;
 }) {
   const { connected, error, facebookPages } = await searchParams;
-  const { tenantId } = await requireTenantRoleForPage("manager");
+  const { tenantId } = await requirePermissionForPage("channels");
   const lang = await getUiLang();
   const ui = uiCopy(lang);
   const [tenant, channels, payment, pauses, jar] = await Promise.all([

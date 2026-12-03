@@ -12,6 +12,7 @@ import {
   isInviteRole,
   normalizeEmail,
 } from "@/lib/org-roles";
+import { loadTenantRoles, roleGrantsTeamAdmin, type PermissionKey, type RoleRecord } from "@/lib/permissions";
 import { appOrigin } from "@/lib/request-url";
 import { getTenantShell, requireTenantId } from "@/lib/tenant";
 
@@ -111,11 +112,20 @@ export async function requireTeamActor(): Promise<TeamActor> {
 }
 
 export async function requireTeamManager(): Promise<TeamActor> {
+  return requireTeamPermission("team.invite");
+}
+
+/** The assigned role must include the permission. A role preview narrows an owner or admin. */
+export async function requireTeamPermission(permission: PermissionKey): Promise<TeamActor> {
   const actor = await requireTeamActor();
-  if (actor.role !== "owner" && actor.role !== "admin") {
-    throw new Error("Forbidden");
-  }
-  // Platform admins acting as a tenant may manage team (needed before custom domain / invites).
+  const { effectivePermissions } = await import("@/lib/tenant-role");
+  const granted = await effectivePermissions({
+    tenantId: actor.tenantId,
+    role: actor.role,
+    platformAdmin: false,
+    userId: actor.userId,
+  });
+  if (!granted.has(permission)) throw new Error("Forbidden");
   return actor;
 }
 
@@ -139,40 +149,76 @@ export type TeamMemberRow = {
   userId: string;
   email: string | null;
   name: string | null;
+  /** Coarse role used for owner protection. */
   role: TenantRole;
+  roleId: string;
+  roleName: string;
 };
 
 export type TeamInviteRow = {
   id: string;
   email: string;
   role: InviteRole;
+  roleId: string;
+  roleName: string;
   status: string;
   createdAt: number;
 };
+
+function namedRole(roles: RoleRecord[], roleId: string, fallbackKey: TenantRole): { roleId: string; roleName: string } {
+  const match = roles.find((role) => role.id === roleId) ?? roles.find((role) => role.key === fallbackKey);
+  return { roleId: match?.id ?? "", roleName: match?.name || match?.key || fallbackKey };
+}
 
 export async function listTeam(actor: TeamActor): Promise<{
   members: TeamMemberRow[];
   invites: TeamInviteRow[];
   ownerEmail: string;
+  roles: RoleRecord[];
 }> {
   const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
+  const roles = await loadTenantRoles(actor.tenantId);
+  const assignments = await prisma.tenantMemberRole.findMany({
+    where: { tenantId: actor.tenantId },
+    select: { clerkUserId: true, roleId: true },
+  });
+  const assignedRole = (userId: string, fallback: TenantRole) => {
+    const row = assignments.find((item) => item.clerkUserId === userId);
+    return namedRole(roles, row?.roleId ?? "", fallback);
+  };
   if (tenant.clerkOrgId.startsWith("local-") || tenant.clerkOrgId === "dev-org") {
     const pending = await prisma.teamPendingInvite.findMany({
       where: { tenantId: actor.tenantId },
       orderBy: { createdAt: "desc" },
     });
+    const ownerRole = roles.find((role) => role.key === "owner");
+    const ownerEmail = tenant.ownerEmail.trim();
     return {
-      members: [],
+      members: ownerEmail || tenant.ownerClerkUserId
+        ? [
+            {
+              id: tenant.ownerClerkUserId || "owner",
+              userId: tenant.ownerClerkUserId || "owner",
+              email: ownerEmail || null,
+              name: ownerEmail || null,
+              role: "owner" as const,
+              roleId: ownerRole?.id ?? "",
+              roleName: ownerRole?.name || "owner",
+            },
+          ]
+        : [],
       invites: pending
         .filter((p) => isInviteRole(p.role))
         .map((p) => ({
           id: `local:${p.id}`,
           email: p.email,
           role: p.role as InviteRole,
+          ...namedRole(roles, p.roleId, p.role as InviteRole),
           status: "pending_signin",
           createdAt: p.createdAt.getTime(),
         })),
       ownerEmail: tenant.ownerEmail,
+      roles,
     };
   }
 
@@ -202,16 +248,22 @@ export async function listTeam(actor: TeamActor): Promise<{
       : inviteRoleFromClerk(m.role) === "admin"
         ? ("admin" as const)
         : ("member" as const);
-    return { id: m.id, userId, email, name, role };
+    return { id: m.id, userId, email, name, role, ...assignedRole(userId, role) };
   });
 
-  const clerkInvites: TeamInviteRow[] = invitations.data.map((inv) => ({
-    id: inv.id,
-    email: inv.emailAddress,
-    role: inviteRoleFromClerk(inv.role),
-    status: inv.status ?? "pending",
-    createdAt: inv.createdAt,
-  }));
+  const pendingByEmail = new Map(pending.map((row) => [normalizeEmail(row.email), row]));
+  const clerkInvites: TeamInviteRow[] = invitations.data.map((inv) => {
+    const role = inviteRoleFromClerk(inv.role);
+    const stored = pendingByEmail.get(normalizeEmail(inv.emailAddress));
+    return {
+      id: inv.id,
+      email: inv.emailAddress,
+      role,
+      ...namedRole(roles, stored?.roleId ?? "", role),
+      status: inv.status ?? "pending",
+      createdAt: inv.createdAt,
+    };
+  });
 
   const localInvites: TeamInviteRow[] = pending
     .filter((p) => isInviteRole(p.role))
@@ -219,6 +271,7 @@ export async function listTeam(actor: TeamActor): Promise<{
       id: `local:${p.id}`,
       email: p.email,
       role: p.role as InviteRole,
+      ...namedRole(roles, p.roleId, p.role as InviteRole),
       status: "pending_signin",
       createdAt: p.createdAt.getTime(),
     }));
@@ -229,20 +282,32 @@ export async function listTeam(actor: TeamActor): Promise<{
     ...localInvites.filter((i) => !seen.has(normalizeEmail(i.email))),
   ];
 
-  return { members, invites, ownerEmail: tenant.ownerEmail };
+  return { members, invites, ownerEmail: tenant.ownerEmail, roles };
 }
 
 export type InviteTeamResult = {
   mode: "member" | "invited" | "pending_signin";
 };
 
+async function rememberMemberRole(tenantId: string, clerkUserId: string, roleId: string): Promise<void> {
+  await prisma.tenantMemberRole.upsert({
+    where: { tenantId_clerkUserId: { tenantId, clerkUserId } },
+    create: { tenantId, clerkUserId, roleId },
+    update: { roleId },
+  });
+}
+
 export async function inviteTeamMember(
   actor: TeamActor,
   emailRaw: string,
-  role: InviteRole,
+  roleId: string,
 ): Promise<InviteTeamResult> {
   const email = normalizeEmail(emailRaw);
   if (!email.includes("@")) throw new Error("Invalid email");
+  const roles = await loadTenantRoles(actor.tenantId);
+  const role = roles.find((item) => item.id === roleId);
+  if (!role || role.key === "owner") throw new Error("Role must be admin or member");
+  const clerkRole: InviteRole = roleGrantsTeamAdmin(role.permissions) ? "admin" : "member";
   const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
   if (normalizeEmail(tenant.ownerEmail) === email) {
     throw new Error("Cannot invite the tenant owner again");
@@ -259,23 +324,26 @@ export async function inviteTeamMember(
     await client.organizations.createOrganizationMembership({
       organizationId: actor.clerkOrgId,
       userId: user.id,
-      role: role === "admin" ? CLERK_ROLE_ADMIN : "org:member",
+      role: clerkRole === "admin" ? CLERK_ROLE_ADMIN : "org:member",
     });
+    await rememberMemberRole(actor.tenantId, user.id, role.id);
     await prisma.teamPendingInvite.deleteMany({
       where: { tenantId: actor.tenantId, email },
     });
     return { mode: "member" };
   }
+  await prisma.teamPendingInvite.upsert({
+    where: { tenantId_email: { tenantId: actor.tenantId, email } },
+    create: { tenantId: actor.tenantId, email, role: clerkRole, roleId: role.id },
+    update: { role: clerkRole, roleId: role.id },
+  });
   try {
     await client.organizations.createOrganizationInvitation({
       organizationId: actor.clerkOrgId,
       emailAddress: email,
-      role: role === "admin" ? CLERK_ROLE_ADMIN : "org:member",
+      role: clerkRole === "admin" ? CLERK_ROLE_ADMIN : "org:member",
       redirectUrl: `${appOrigin()}/activating`,
       inviterUserId: actor.userId.startsWith("user_") ? actor.userId : undefined,
-    });
-    await prisma.teamPendingInvite.deleteMany({
-      where: { tenantId: actor.tenantId, email },
     });
     return { mode: "invited" };
   } catch (e) {
@@ -283,11 +351,6 @@ export async function inviteTeamMember(
       throw new Error(clerkErrorMessage(e));
     }
     // Same as tenant owner: queue locally; claimPendingTeamInvites attaches on first sign-in.
-    await prisma.teamPendingInvite.upsert({
-      where: { tenantId_email: { tenantId: actor.tenantId, email } },
-      create: { tenantId: actor.tenantId, email, role },
-      update: { role },
-    });
     return { mode: "pending_signin" };
   }
 }
@@ -295,16 +358,15 @@ export async function inviteTeamMember(
 export async function updateMemberRole(
   actor: TeamActor,
   targetUserId: string,
-  nextRole: InviteRole,
+  roleId: string,
 ): Promise<void> {
   const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
   if (tenant.ownerClerkUserId === targetUserId) {
     throw new Error("Cannot change the tenant owner role");
   }
-  // Only owner may demote admins; admins may promote members → admin.
-  if (nextRole === "member" && actor.role !== "owner") {
-    throw new Error("Only the tenant owner can demote admins");
-  }
+  const roles = await loadTenantRoles(actor.tenantId);
+  const role = roles.find((item) => item.id === roleId);
+  if (!role || role.key === "owner") throw new Error("Role must be admin or member");
 
   const client = await clerkClient();
   const memberships = await client.organizations.getOrganizationMembershipList({
@@ -318,15 +380,14 @@ export async function updateMemberRole(
   if (isOwnerOfTenant(tenant, targetUserId, targetEmail)) {
     throw new Error("Cannot change the tenant owner role");
   }
-  if (inviteRoleFromClerk(target.role) === "admin" && nextRole === "member" && actor.role !== "owner") {
-    throw new Error("Only the tenant owner can demote admins");
-  }
 
+  const clerkRole: InviteRole = roleGrantsTeamAdmin(role.permissions) ? "admin" : "member";
   await client.organizations.updateOrganizationMembership({
     organizationId: actor.clerkOrgId,
     userId: targetUserId,
-    role: nextRole === "admin" ? CLERK_ROLE_ADMIN : "org:member",
+    role: clerkRole === "admin" ? CLERK_ROLE_ADMIN : "org:member",
   });
+  await rememberMemberRole(actor.tenantId, targetUserId, role.id);
 }
 
 export async function removeMember(actor: TeamActor, targetUserId: string): Promise<void> {
@@ -355,6 +416,9 @@ export async function removeMember(actor: TeamActor, targetUserId: string): Prom
   await client.organizations.deleteOrganizationMembership({
     organizationId: actor.clerkOrgId,
     userId: targetUserId,
+  });
+  await prisma.tenantMemberRole.deleteMany({
+    where: { tenantId: actor.tenantId, clerkUserId: targetUserId },
   });
 }
 

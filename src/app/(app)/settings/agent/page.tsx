@@ -3,13 +3,13 @@ import { PersonaStudio } from "@/components/persona/PersonaStudio";
 import { getUiLang } from "@/lib/cookies";
 import { prisma } from "@/lib/db";
 import { loadPersona } from "@/lib/persona/store";
-import { requireTenantRoleForPage } from "@/lib/tenant-role";
+import { requirePermissionForPage } from "@/lib/tenant-role";
 import { uiCopy } from "@/lib/ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function AgentPersonaPage() {
-  const { tenantId } = await requireTenantRoleForPage("manager");
+  const { tenantId } = await requirePermissionForPage("agent");
   const lang = await getUiLang();
   const ui = uiCopy(lang);
   const row = await loadPersona(prisma, tenantId);

@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { deleteFailedTemplate, retryFailedTemplate } from "@/lib/campaigns/store";
 import { whatsAppPaymentForTenant } from "@/lib/channels/whatsapp-payment";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 
 async function gate() {
-  return tenantRoleOr403("manager");
+  return tenantPermissionOr403("campaigns.send");
 }
 
 const ERROR_STATUS = {

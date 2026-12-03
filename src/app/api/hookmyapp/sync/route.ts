@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 import { syncHookMyAppChannels } from "@/lib/hookmyapp-sync";
 import { redirectPath } from "@/lib/request-url";
 
 export async function POST(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("setup");
   if (access instanceof Response) return access;
   const { tenantId } = access;
   try {

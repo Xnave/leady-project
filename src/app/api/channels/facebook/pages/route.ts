@@ -6,7 +6,7 @@ import {
 } from "@/lib/channels/facebook-connect";
 import { bindZernioChannel } from "@/lib/channels/zernio-connect";
 import { prisma } from "@/lib/db";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 import { listFacebookPages, selectFacebookPage } from "@/lib/zernio";
 
 async function grantForTenant(tenantId: string) {
@@ -29,7 +29,7 @@ function clearGrant(res: NextResponse) {
 
 /** Pages the signed-in Facebook user can connect. */
 export async function GET() {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("channels.manage");
   if (access instanceof Response) return access;
   const grant = await grantForTenant(access.tenantId);
   if (!grant) return NextResponse.json({ error: "expired" }, { status: 400 });
@@ -46,7 +46,7 @@ export async function GET() {
 
 /** Finish the Facebook Page connection and bind it to this tenant. */
 export async function POST(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("channels.manage");
   if (access instanceof Response) return access;
   const grant = await grantForTenant(access.tenantId);
   if (!grant) return NextResponse.json({ error: "expired" }, { status: 400 });

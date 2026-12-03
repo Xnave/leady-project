@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 import { bindZernioChannel } from "@/lib/channels/zernio-connect";
 import {
   encodeFacebookConnectGrant,
@@ -21,7 +21,7 @@ function providerFromCallback(url: URL): ZernioPlatform {
 }
 
 export async function GET(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("channels.manage");
   if (access instanceof Response) return access;
   const { tenantId } = access;
   const url = new URL(req.url);

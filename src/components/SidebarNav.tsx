@@ -64,23 +64,16 @@ export function SidebarNav({
   ui,
   admin,
   counts,
-  showTeam = false,
-  showSettings = false,
-  showClients = false,
-  showCampaigns = false,
+  screens = null,
+  clientsConnected = false,
   showAccount = false,
   planUsage = null,
 }: {
   ui: UiCopy;
   admin: boolean;
   counts: NavCounts | null;
-  showTeam?: boolean;
-  /** Setup + Channels: tenant owner/admin or platform admin. */
-  showSettings?: boolean;
-  /** A CRM is connected for this tenant and the user is owner/admin. */
-  showClients?: boolean;
-  /** Client campaigns add-on is on and the user is owner/admin. */
-  showCampaigns?: boolean;
+  screens?: string[] | null;
+  clientsConnected?: boolean;
   showAccount?: boolean;
   planUsage?: PlanUsage | null;
 }) {
@@ -93,10 +86,9 @@ export function SidebarNav({
   }
 
   const ownerItems = OWNER_ITEMS.filter((item) => {
-    if (item.key === "team") return showTeam;
-    if (item.key === "setup" || item.key === "channels") return showSettings;
-    if (item.key === "clients") return showClients;
-    if (item.key === "campaigns") return showCampaigns;
+    if (!screens) return !["team", "setup", "channels", "clients", "campaigns"].includes(item.key);
+    if (!screens.includes(item.key)) return false;
+    if (item.key === "clients" && !clientsConnected) return false;
     return true;
   });
   const staffItems = STAFF_ITEMS.filter((item) => !item.adminOnly || admin);

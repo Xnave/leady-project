@@ -62,6 +62,8 @@ model Tenant {
   suppressions         Suppression[]
   ownerDeclarations    OwnerDeclaration[]
   campaignAllowPhones  CampaignAllowPhone[]
+  tenantRoles          TenantRole[]
+  tenantMemberRoles    TenantMemberRole[]
 }
 
 /**
@@ -94,10 +96,45 @@ model TeamPendingInvite {
   tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   email     String
   role      String
+  /// TenantRole id when the invite names a role. Empty for older invites.
+  roleId    String   @default("")
   createdAt DateTime @default(now())
 
   @@unique([tenantId, email])
   @@index([email])
+}
+
+/// A tenant role and the screens and actions it grants. Owner is locked.
+model TenantRole {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// owner | admin | member, or a generated key for a custom role.
+  key         String
+  /// Empty for a built-in role, whose label comes from the UI language.
+  name        String   @default("")
+  permissions Json     @default("[]")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  assignments TenantMemberRole[]
+
+  @@unique([tenantId, key])
+  @@index([tenantId])
+}
+
+/// Which role a Clerk user has in this tenant. Missing means the Clerk org role.
+model TenantMemberRole {
+  id          String     @id @default(cuid())
+  tenantId    String
+  tenant      Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  clerkUserId String
+  roleId      String
+  role        TenantRole @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  createdAt   DateTime   @default(now())
+
+  @@unique([tenantId, clerkUserId])
+  @@index([tenantId])
+  @@index([roleId])
 }
 
 model Agent {

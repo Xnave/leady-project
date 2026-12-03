@@ -6,10 +6,10 @@ import type { FlowDefinition, HitlPolicy, LeadSchema } from "@/lib/flow/types";
 import { PreviewUnavailableError, previewThrottle, runPersonaPreview } from "@/lib/persona/preview";
 import { PREVIEW_SAMPLES, type SampleId } from "@/lib/persona/samples";
 import { PersonaConfigError, validatePersona } from "@/lib/persona/validate";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 
 export async function POST(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("agent.edit");
   if (access instanceof Response) return access;
   if (!llmConfigured()) return NextResponse.json({ error: "no_llm" }, { status: 409 });
   const body = (await req.json().catch(() => null)) as { persona?: unknown; lang?: string; sample?: string } | null;

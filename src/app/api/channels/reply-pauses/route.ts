@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { replyPausePhone } from "@/lib/channels/reply-pause";
 import { prisma } from "@/lib/db";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 
 function phoneFrom(body: { phone?: unknown }): string {
   return replyPausePhone(typeof body.phone === "string" ? body.phone : "");
 }
 
 export async function GET() {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("channels.manage");
   if (access instanceof Response) return access;
   const rows = await prisma.suppression.findMany({
     where: { tenantId: access.tenantId },
@@ -19,7 +19,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("channels.manage");
   if (access instanceof Response) return access;
   const body = (await req.json().catch(() => ({}))) as { phone?: unknown };
   const phone = phoneFrom(body);
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("channels.manage");
   if (access instanceof Response) return access;
   const body = (await req.json().catch(() => ({}))) as { phone?: unknown };
   const phone = phoneFrom(body);
