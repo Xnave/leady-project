@@ -3726,13 +3726,13 @@ export async function attachAdvisorFile(opts: {
       });
     }
   }
-  const slots = commitSlot(loaded.state, slot.id, remoteId, storedName);
+  const next = commitSlot(loaded.state, slot.id, remoteId, storedName);
   await prisma.dossier.update({
     where: { id: loaded.dossier.id },
     data: {
-      slots: slots as unknown as Prisma.InputJsonValue,
-      status: dossierDone(slots) ? "complete" : "gathering",
-      activeStage: activeStageOf(slots),
+      slots: next.slots as unknown as Prisma.InputJsonValue,
+      status: next.status,
+      activeStage: next.activeStage,
     },
   });
   await prisma.leadDocument.create({

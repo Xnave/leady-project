@@ -838,13 +838,13 @@ export function ClientCase({ data, ui, lang, now, backHref }: {
               <span className="cl-log-main">
                 <span className="cl-log-top">
                   <bdi>{item.label || item.filename}</bdi>
-                  <span className={`cl-log-status ${item.status}`}>{status}</span>
                 </span>
                 <span className="cl-log-sub">
                   <time dateTime={item.at} title={absTime(item.at, lang)}>{relTime(item.at, lang, nowDate)}</time>
                   {item.status === "rejected" && returned ? <> · {returned}</> : null}
                 </span>
               </span>
+              <span className={`cl-log-status ${item.status}`}>{status}</span>
               {item.href ? (
                 <button type="button" className="cl-doc-view" onClick={() => setViewer({ files: [{ href: item.href, mime: item.mime, label: item.label || item.filename }], index: 0 })}>
                   {d.view}

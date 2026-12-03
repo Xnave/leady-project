@@ -7040,7 +7040,7 @@ button.rules-chip:hover { border-color: var(--accent-bright); background: var(--
 .cl-invite-step::before { content: "·"; margin-inline-end: var(--space-3); color: var(--text-soft); }
 
 .cl-flash {
-  margin: 0;
+  margin: 12px 0 0;
   align-self: flex-start;
   padding: 6px var(--space-3);
   border-radius: var(--radius-pill);
@@ -7329,8 +7329,11 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
 }
 .cl-doc-flag .crm-i { width: 16px; height: 16px; padding: 2px; border: 1.5px solid currentColor; border-radius: 50%; }
 .cl-doc-upload {
+  position: relative;
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
+  justify-content: center;
   min-height: 32px;
   padding: 0 12px;
   border-radius: 10px;
@@ -7339,9 +7342,10 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
   color: var(--text);
   font-size: 12px;
   font-weight: 650;
+  line-height: 1;
   cursor: pointer;
 }
-.cl-doc-upload input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.cl-doc-upload input { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; }
 .cl-doc-upload:hover { background: var(--card-hover); }
 .cl-doc-receive, .cl-doc-ask {
   min-height: 30px;
@@ -7359,9 +7363,16 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
 .cl-log-dot { display: none; }
 .cl-log-item.rejected .cl-log-dot { background: var(--warning); }
 .cl-log-item.stored .cl-log-dot { background: var(--info); }
-.cl-log-main { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.cl-log-main { flex: 1; display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .cl-log-top { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--fs-sm); font-weight: 500; }
-.cl-log-status { font-size: var(--fs-2xs); font-weight: 500; color: var(--accent); }
+.cl-log-status { flex: none; align-self: center; margin-top: 2px; font-size: var(--fs-2xs); font-weight: 500; line-height: 1.2; color: var(--accent); white-space: nowrap; }
+.cl-log-item > .cl-doc-view {
+  flex: none;
+  align-self: center;
+  justify-content: center;
+  min-width: 52px;
+  margin-inline-start: auto;
+}
 .cl-log-status.rejected { color: var(--warning); }
 .cl-log-status.stored { color: var(--info); }
 .cl-log-sub { font-size: var(--fs-2xs); color: var(--muted); }
