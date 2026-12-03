@@ -4,65 +4,71 @@ import { useEffect, useRef } from "react";
 import type { CrmCounts, CrmTab } from "@/lib/crm/view";
 import type { UiCopy } from "@/lib/ui";
 
-const TABS: CrmTab[] = ["needs", "cold", "active", "won", "closed", "all"];
-const CHANNELS = [
-  { id: "whatsapp", label: "WhatsApp" },
-  { id: "instagram", label: "Instagram" },
-] as const;
+/** Primary queue (RTL: right). */
+const MAIN_TABS: CrmTab[] = ["all", "active", "needs"];
+/** Secondary / parked (RTL: far left, with a gap). */
+const ASIDE_TABS: CrmTab[] = ["cold", "won", "closed"];
 
-/** Tabs (with counts) and the channel filter chips. */
+function TabButton({
+  t,
+  selected,
+  count,
+  label,
+  onTab,
+}: {
+  t: CrmTab;
+  selected: boolean;
+  count: number;
+  label: string;
+  onTab: (t: CrmTab) => void;
+}) {
+  const tone = t === "needs" || t === "cold" || t === "closed" || t === "won" ? t : undefined;
+  return (
+    <button
+      type="button"
+      role="tab"
+      className={tone ? `crm-tab ${tone}` : "crm-tab"}
+      aria-selected={selected}
+      aria-controls="crm-leads-grid"
+      onClick={() => onTab(t)}
+    >
+      {label}
+      {count ? <span className="crm-tab-count">{count}</span> : null}
+    </button>
+  );
+}
+
+/** Primary status tabs with counts. */
 export function ListBar({
   tab,
-  channel,
   counts,
   ui,
   onTab,
-  onChannel,
 }: {
   tab: CrmTab;
-  channel?: string;
   counts: CrmCounts;
   ui: UiCopy;
   onTab: (t: CrmTab) => void;
-  onChannel: (c: string | undefined) => void;
 }) {
   const tabsRef = useRef<HTMLDivElement>(null);
   // On a phone the tabs are a swipe row: keep the selected one in view (e.g. "All" from a link).
   useEffect(() => {
     const row = tabsRef.current;
     if (!row || row.scrollWidth <= row.clientWidth) return;
-    row.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const selected = row.parentElement?.querySelector<HTMLElement>('.crm-tabs [aria-selected="true"]');
+    selected?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [tab]);
 
   return (
-    <div className="crm-bar">
-      <div ref={tabsRef} className="crm-tabs" role="tablist" aria-label={ui.page.leadsTitle}>
-        {TABS.map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            className={t === "needs" || t === "cold" ? `crm-tab ${t}` : "crm-tab"}
-            aria-selected={tab === t}
-            aria-controls="crm-leads-grid"
-            onClick={() => onTab(t)}
-          >
-            {ui.crm.tabs[t]}
-            {counts[t] ? <span className="crm-tab-count">{counts[t]}</span> : null}
-          </button>
+    <div className="crm-bar" ref={tabsRef}>
+      <div className="crm-tabs crm-tabs-main" role="tablist" aria-label={ui.page.leadsTitle}>
+        {MAIN_TABS.map((t) => (
+          <TabButton key={t} t={t} selected={tab === t} count={counts[t]} label={ui.crm.tabs[t]} onTab={onTab} />
         ))}
       </div>
-      <div className="crm-filters" role="group" aria-label={ui.crm.channelFilter}>
-        {CHANNELS.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            className="crm-fchip"
-            aria-pressed={channel === c.id}
-            onClick={() => onChannel(channel === c.id ? undefined : c.id)}
-          >
-            {c.label}
-          </button>
+      <div className="crm-tabs crm-tabs-aside" role="tablist" aria-label={ui.crm.tabs.closed}>
+        {ASIDE_TABS.map((t) => (
+          <TabButton key={t} t={t} selected={tab === t} count={counts[t]} label={ui.crm.tabs[t]} onTab={onTab} />
         ))}
       </div>
     </div>

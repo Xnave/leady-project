@@ -196,6 +196,10 @@ export function channelLabel(
   const ui = uiCopy(lang);
   if (!channel) return ui.common.empty;
   const provider =
-    channel.provider === "instagram" ? ui.common.instagram : ui.common.whatsapp;
+    channel.provider === "instagram"
+      ? ui.common.instagram
+      : channel.provider === "facebook"
+        ? ui.common.facebook
+        : ui.common.whatsapp;
   return `${provider} · ${channel.providerAccountId}`;
 }

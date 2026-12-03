@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { releaseNextDocumentStage } from "@/lib/documents/dossier";
 import { CHECKLIST_REVIEW_REASON, leadReplyLang } from "@/lib/documents/review-task";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 
 /**
  * Advisor action: tell the lead the next document stage is starting. Does not add document types.
@@ -10,7 +10,7 @@ import { tenantRoleOr403 } from "@/lib/tenant-role";
  * outside the app before the next documents make sense.
  */
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("documents.request");
   if (access instanceof Response) return access;
   const { tenantId } = access;
   const { id: leadId } = await params;

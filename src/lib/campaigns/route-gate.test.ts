@@ -5,8 +5,8 @@ let role: "owner" | "admin" | "member" = "owner";
 let addon = true;
 
 vi.mock("@/lib/tenant-role", () => ({
-  tenantRoleOr403: async (level: string) =>
-    level === "manager" && role === "member"
+  tenantPermissionOr403: async (permission: string) =>
+    permission === "campaigns.send" && role === "member"
       ? NextResponse.json({ error: "Forbidden" }, { status: 403 })
       : { tenantId: "t1", role, platformAdmin: false },
 }));

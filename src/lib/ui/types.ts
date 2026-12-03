@@ -1,6 +1,6 @@
 export type UiLang = "he" | "en";
 
-export type UiTheme = "system" | "light" | "dark";
+export type UiTheme = "system" | "light" | "dark" | "warm";
 
 export type LeadStatusId = "new" | "open" | "in_progress" | "won" | "lost";
 
@@ -70,7 +70,9 @@ export type UiCopy = {
     campaigns: string;
   };
   langToggle: { he: string; en: string; uiLanguage: string };
-  themeToggle: { appearance: string; system: string; light: string; dark: string };
+  themeToggle: { appearance: string; system: string; light: string; dark: string; warm: string };
+  navGroups: { workspace: string; automation: string; manage: string };
+  plan: { title: string; active: string; blurb: string; usage: string };
   actingAs: string;
   stopActing: string;
   admin: {
@@ -106,6 +108,7 @@ export type UiCopy = {
     chatBlurb: string;
     leadsTitle: string;
     inboxTitle: string;
+    inboxBlurb: string;
     channelsTitle: string;
     opsTitle: string;
     adminTitle: string;
@@ -158,16 +161,62 @@ export type UiCopy = {
     whatsAppPrimary: string;
     connectedSuccess: string;
     instagramConnectedSuccess: string;
+    facebookConnectedSuccess: string;
+    blurb: string;
+    liveCount: string;
+    healthOkTitle: string;
+    healthOkBody: string;
+    healthOkPill: string;
+    healthPartialTitle: string;
+    healthPartialBody: string;
+    healthPartialPill: string;
+    healthNoneTitle: string;
+    healthNoneBody: string;
+    healthNonePill: string;
+    healthCount: string;
+    healthLiveBody: string;
+    healthLivePill: string;
+    emptyNote: string;
+    manageChannel: string;
+    incomingReplies: string;
+    paymentHint: string;
+    paymentGuide: string;
+    repliesEyebrow: string;
+    connectPrompt: string;
+    pagePickerTitle: string;
+    pagePickerHint: string;
+    pagePickerEmpty: string;
+    pagePickerSubmit: string;
+    pagePickerFailed: string;
+    pagePickerExpired: string;
     notConnectedHint: string;
     identity: string;
     actions: string;
     agentRepliesTitle: string;
     agentRepliesHint: string;
+    agentRepliesSwitch: string;
     agentRepliesOn: string;
     agentRepliesOff: string;
     channelAgentReplies: string;
     agentRepliesCol: string;
     agentRepliesSaveFailed: string;
+    pauseTitle: string;
+    pauseHint: string;
+    pausePlaceholder: string;
+    pauseAdd: string;
+    pauseRemove: string;
+    pauseInvalid: string;
+    pauseEmpty: string;
+  };
+  /** Last WhatsApp billing result saved on the channel. Shared by templates and channels. */
+  whatsappPayment: {
+    active: string;
+    missing: string;
+    unpaid: string;
+    failed: string;
+    unknown: string;
+    noAttempt: string;
+    attemptAt: string;
   };
   demo: {
     testCustomerName: string;
@@ -219,14 +268,56 @@ export type UiCopy = {
     pipelineTitle: string;
     pipelineEmpty: string;
     weekTitle: string;
+    metricNeeds: string;
+    metricNeedsNote: string;
     metricNewLeads: string;
     metricAgentReplies: string;
+    metricActive: string;
+    metricActiveNote: string;
     metricHandoffs: string;
+    metricPeriodWeek: string;
+    attentionTitle: string;
+    clientsNeedsBadge: string;
+    clientsNeedsDetail: string;
+    activityTitle: string;
+    activityTitleMonth: string;
+    activityKicker: string;
+    activityPeriodWeek: string;
+    activityPeriodMonth: string;
+    activityInProgress: string;
+    activityInProgressHint: string;
+    activityAxisLeads: string;
+    activityCurrentWeek: string;
+    activityPriorWeek: string;
+    activityCurrentMonth: string;
+    activityPriorMonth: string;
+    activityNew: string;
+    activityWon: string;
     recentTitle: string;
     recentEmpty: string;
     tryChat: string;
     youWrote: string;
     agentWrote: string;
+    agentTitle: string;
+    agentBlurb: string;
+    agentBlurbPaused: string;
+    agentActive: string;
+    agentPaused: string;
+    agentChannelsLive: string;
+    agentChannelsOff: string;
+    agentChannelConnected: string;
+    agentConnectWhatsApp: string;
+    agentConnectInstagram: string;
+    agentConnectMessenger: string;
+    agentPersonaStyle: string;
+    agentPersonaName: string;
+    agentPersonaGender: string;
+    agentPersonaTone: string;
+    agentPersonaLength: string;
+    agentManage: string;
+    agentTry: string;
+    agentStatReplies: string;
+    agentStatNeeds: string;
   };
   common: {
     save: string;
@@ -255,8 +346,11 @@ export type UiCopy = {
     reconnectWhatsApp: string;
     connectInstagram: string;
     reconnectInstagram: string;
+    connectFacebook: string;
+    reconnectFacebook: string;
     instagram: string;
     whatsapp: string;
+    facebook: string;
     instagramProfile: string;
     zernioMissing: string;
     connectedNumber: string;
@@ -340,6 +434,7 @@ export type UiCopy = {
     yesterday: string;
   };
   onboard: {
+    tabs: { knowledge: string; business: string; flow: string; digest: string; done: string };
     agentLanguageLegend: string;
     agentLanguageHint: string;
     knowledgeHint: string;
@@ -399,6 +494,21 @@ export type UiCopy = {
   chatLanguage: Record<"multi" | "en" | "he", { title: string; blurb: string }>;
   bookingCollect: Record<string, { title: string; blurb: string }>;
   reservationCollect: Record<string, { title: string; blurb: string }>;
+  mailbox: {
+    eyebrow: string;
+    tabAll: string;
+    tabUnread: string;
+    emptyList: string;
+    emptyThread: string;
+    search: string;
+    waitingBanner: string;
+    waitingCta: string;
+    nextStep: string;
+    noNextStep: string;
+    toLeads: string;
+    youWrote: string;
+    agentWrote: string;
+  };
   inbox: {
     decisionLegend: string;
     approveOption: string;
@@ -517,10 +627,58 @@ export type UiCopy = {
     promote: string;
     demote: string;
     remove: string;
+    editMember: string;
+    cancelEdit: string;
     revoke: string;
     loadFailed: string;
     empty: string;
     inviteClaimOnSignIn: string;
+    pageEyebrow: string;
+    viewAsRole: string;
+    viewingAs: string;
+    exitPreview: string;
+    rolesStat: string;
+    pendingMark: string;
+    roleCards: Record<"owner" | "admin" | "member", { body: string; meta: string }>;
+    overviewEyebrow: string;
+    overviewTitle: string;
+    overviewBody: string;
+    activeMembers: string;
+    pendingStat: string;
+    pendingReady: string;
+    pendingWaiting: string;
+    invitedShort: string;
+    inviteTitle: string;
+    inviteHint: string;
+    peopleEyebrow: string;
+    peopleTitle: string;
+    peopleHint: string;
+    search: string;
+    shownCount: string;
+    roleColumn: string;
+    noMatches: string;
+    rolesEyebrow: string;
+    rolesTitle: string;
+    manageRoles: string;
+    closeRoles: string;
+    createRole: string;
+    pickRole: string;
+    newRoleHint: string;
+    roleName: string;
+    saveRole: string;
+    deleteRole: string;
+    roleLocked: string;
+    roleInUse: string;
+    screensLegend: string;
+    actionsLegend: string;
+    screenLabels: Record<
+      "home" | "inbox" | "leads" | "clients" | "agent" | "campaigns" | "setup" | "channels" | "team" | "digest" | "documents",
+      string
+    >;
+    actionLabels: Record<
+      "crm.reply" | "crm.decide" | "channels.manage" | "team.invite" | "team.roles" | "campaigns.send" | "documents.request" | "agent.edit",
+      string
+    >;
   };
   crm: CrmCopy;
   legal: {
@@ -699,6 +857,11 @@ export type UiCopy = {
   clientsUi: {
     title: string;
     blurb: string;
+    inList: string;
+    waiting: string;
+    listTitle: string;
+    listOf: string;
+    fileShort: string;
     search: string;
     tabs: Record<"needs" | "invited" | "collecting" | "done" | "all", string>;
     showTest: string;
@@ -781,6 +944,30 @@ export type UiCopy = {
       waveLater: string;
       waveLockedBody: string;
       docsCount: string;
+      progressTitle: string;
+      progressApproved: string;
+      docsHeading: string;
+      docsHint: string;
+      groupApproved: string;
+      reviewReadyTitle: string;
+      reviewReadyBody: string;
+      reviewGapTitle: string;
+      reviewGapBody: string;
+      journal: string;
+      fileDetails: string;
+      openChatNamed: string;
+      approvedMark: string;
+      askedLabel: string;
+      requestSentSub: string;
+      markReceived: string;
+      uploadFile: string;
+      uploadSaved: string;
+      journalAsked: string;
+      journalMarked: string;
+      fixMark: string;
+      rejectOne: string;
+      askMark: string;
+      notReceived: string;
       received: string;
       missing: string;
       requested: string;
@@ -791,9 +978,13 @@ export type UiCopy = {
       requestHint: string;
       requestSearch: string;
       requestOpen: string;
-      requestNote: string;
-      requestNotePlaceholder: string;
       requestSend: string;
+      requestTemplate: string;
+      requestTemplateFree: string;
+      requestTemplatePick: string;
+      requestTemplateNew: string;
+      requestTemplateEmpty: string;
+      requestPreview: string;
       requestNone: string;
       requestSent: string;
       returnTitle: string;
@@ -808,6 +999,9 @@ export type UiCopy = {
       close: string;
       log: string;
       logEmpty: string;
+      sideDocs: string;
+      sideChat: string;
+      sideActivity: string;
       logStatus: Record<"uploaded" | "stored" | "rejected", string>;
       returnedNote: string;
       crm: string;
@@ -1026,11 +1220,19 @@ export type UiCopy = {
     submitting: string;
     confirmTitle: string;
     confirmBody: string;
+    confirmPayment: string;
+    confirmPaymentLink: string;
+    confirmPaymentAccount: string;
     confirm: string;
     cancel: string;
     submitted: string;
     refresh: string;
     close: string;
+    resend: string;
+    resending: string;
+    deleteTemplate: string;
+    deleteConfirm: string;
+    deleted: string;
     submittedBy: string;
     status: Record<"DRAFT" | "PENDING" | "APPROVED" | "REJECTED" | "IN_APPEAL" | "PAUSED" | "DISABLED" | "PENDING_DELETION" | "FAILED", string>;
     issues: Record<
@@ -1042,10 +1244,11 @@ export type UiCopy = {
       | "example_missing"
       | "variable_at_start"
       | "variable_at_end"
-      | "prefix_in_body",
+      | "prefix_in_body"
+      | "document_list_required",
       string
     >;
-    errors: Record<"not_enabled" | "terms_required" | "no_whatsapp" | "provider_unavailable" | "submit_failed" | "failed", string>;
+    errors: Record<"not_enabled" | "terms_required" | "no_whatsapp" | "provider_unavailable" | "submit_failed" | "not_failed" | "in_use" | "not_found" | "failed", string>;
     run: {
       tabs: { campaigns: string; templates: string };
       listTitle: string;

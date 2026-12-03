@@ -19,7 +19,7 @@ import {
   whatsappChatUrl,
 } from "@/lib/leads";
 import { requireTenantIdForPage } from "@/lib/tenant";
-import { canManageTenant } from "@/lib/tenant-role";
+import { actorHasPermission } from "@/lib/tenant-role";
 import { convoStatusLabel } from "@/lib/ui/labels";
 import { normalizePersona } from "@/lib/persona/validate";
 import { personaSummary } from "@/components/persona/persona-draft";
@@ -109,7 +109,8 @@ export default async function DemoPage({
     tenant?.chatLanguage && isChatLanguage(tenant.chatLanguage) ? tenant.chatLanguage : "multi";
   const languageTitle = ui.chatLanguage[languageId]?.title ?? languageId;
   const setupIncomplete = !(tenant?.intro ?? "").trim();
-  const manager = await canManageTenant();
+  const canEditAgent = await actorHasPermission("agent.edit");
+  const canSetup = await actorHasPermission("setup");
   const personaChips = agent ? personaSummary(normalizePersona(agent.persona), ui.persona) : [];
 
   const chatLabels = {
@@ -216,7 +217,7 @@ export default async function DemoPage({
               {lead?.channel ? <ChannelBadge lang={lang} channel={lead.channel} /> : null}
             </div>
           </div>
-          {manager && personaChips.length ? (
+          {canEditAgent && personaChips.length ? (
             <div className="demo-persona">
               <span>{ui.persona.liveStyle}:</span>
               {personaChips.map((c) => (
@@ -252,7 +253,7 @@ export default async function DemoPage({
             </>
           ) : (
             <>
-              {manager && setupIncomplete ? (
+              {canSetup && setupIncomplete ? (
                 <p className="muted">
                   <Link href="/onboard">{ui.nav.setup}</Link>
                 </p>

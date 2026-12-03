@@ -1,12 +1,10 @@
 "use client";
 
-import { useReducer, useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { IntroFieldChips } from "@/components/IntroFieldChips";
 import { RadioCard } from "@/components/RadioCard";
-import { PresetGallery } from "@/components/persona/PresetGallery";
-import { SegmentedControl } from "@/components/persona/SegmentedControl";
-import { cleanDraft, draftReducer } from "@/components/persona/persona-draft";
+import { cleanDraft } from "@/components/persona/persona-draft";
 import { normalizePersona } from "@/lib/persona/validate";
 import {
   isBookingStance,
@@ -29,14 +27,12 @@ import {
   type ReservationSubmitMode,
 } from "@/lib/flow/reservation-config";
 import { isChatLanguage, looksHebrew, type ChatLanguage } from "@/lib/flow/locale";
-import { RulesEditor } from "@/components/documents/RulesEditor";
 import { MORTGAGE_RULES } from "@/lib/documents/mortgage-rules";
-import { loadRulesDocument, rulesIssueList } from "@/lib/documents/rules-form";
-import type { RulesDocument } from "@/lib/documents/rules";
 import { copyFor } from "@/lib/copy";
-import { fillUi, stepLabel, uiCopy, type UiLang } from "@/lib/ui";
+import { fillUi, uiCopy, type UiLang } from "@/lib/ui";
 
-const WIZARD_STEPS = ["knowledge", "business", "flow", "done"] as const;
+const STEP_ORDER = ["knowledge", "business", "flow", "digest", "done"] as const;
+type StepId = (typeof STEP_ORDER)[number];
 
 const PRODUCT_CAPABILITIES: CapabilityId[] = ["booking", "reservations", "documents"];
 const READY_CAPABILITIES = new Set<CapabilityId>(["booking", "reservations", "documents"]);
@@ -65,8 +61,10 @@ type Props = {
     rejectCooldownMinutes?: number;
     unrecognizedIntro?: string;
   };
-  /** Stored Agent.persona; the wizard edits it in place so re-running setup keeps it. */
+  /** Stored Agent.persona. Setup no longer edits it; saving keeps the current value. */
   persona?: unknown;
+  /** Daily digest settings. Shown as its own tab when the viewer can open that screen. */
+  digest?: ReactNode;
   uiLang?: UiLang;
 };
 
@@ -91,7 +89,11 @@ export function OnboardWizard(props: Props) {
   const ui = uiCopy(props.uiLang === "en" ? "en" : "he");
   const router = useRouter();
   const [step, setStep] = useState(0);
-  const [persona, personaDispatch] = useReducer(draftReducer, props.persona, normalizePersona);
+  const persona = normalizePersona(props.persona);
+  const steps: StepId[] = props.digest
+    ? ["knowledge", "business", "flow", "digest", "done"]
+    : ["knowledge", "business", "flow", "done"];
+  const stepId = steps[Math.min(step, steps.length - 1)] ?? "knowledge";
   const [name, setName] = useState(props.name);
   const [phone, setPhone] = useState(props.phone);
   const [intro, setIntro] = useState(props.intro);
@@ -102,7 +104,7 @@ export function OnboardWizard(props: Props) {
   const [bookingStance, setBookingStance] = useState<BookingStance>(() =>
     initialStance(props),
   );
-  const [chatLanguage, setChatLanguage] = useState<ChatLanguage>(() => {
+  const [chatLanguage] = useState<ChatLanguage>(() => {
     if (isChatLanguage(props.chatLanguage)) return props.chatLanguage;
     return looksHebrew(props.intro) ? "he" : "multi";
   });
@@ -130,19 +132,6 @@ export function OnboardWizard(props: Props) {
   const bookingEnabled = capabilities.includes("booking");
   const reservationsEnabled = capabilities.includes("reservations");
   const documentsEnabled = capabilities.includes("documents");
-  const [docUnrecognizedIntro, setDocUnrecognizedIntro] = useState(
-    props.documentConfig?.unrecognizedIntro ?? "",
-  );
-  const [docMaxRejectTries, setDocMaxRejectTries] = useState(
-    String(props.documentConfig?.maxRejectTries ?? 5),
-  );
-  const [docRejectCooldownMinutes, setDocRejectCooldownMinutes] = useState(
-    String(props.documentConfig?.rejectCooldownMinutes ?? 5),
-  );
-  const [docRules, setDocRules] = useState<RulesDocument>(() =>
-    loadRulesDocument(props.documentConfig?.rules ?? MORTGAGE_RULES),
-  );
-  const rulesOk = rulesIssueList(docRules).length === 0;
   const catalogId: CatalogId =
     bookingEnabled || reservationsEnabled ? "inbox" : "faq";
   const [venueAddress, setVenueAddress] = useState(props.venueAddress ?? "");
@@ -168,7 +157,33 @@ export function OnboardWizard(props: Props) {
       bookingLinkTemplate.includes("{{checkOut}}") &&
       bookingLinkTemplate.trim().length > 0);
 
-  const stepTitles = [ui.common.knowledge, ui.common.business, ui.common.flow, ui.common.done];
+  const stepMeta: Record<StepId, { title: string; detail: string; icon: string }> = {
+    knowledge: {
+      title: ui.common.knowledge,
+      detail: ui.onboard.tabs.knowledge,
+      icon: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M8 13h8M8 17h5",
+    },
+    business: {
+      title: ui.common.business,
+      detail: ui.onboard.tabs.business,
+      icon: "M4 21V8l8-5 8 5v13M9 21v-6h6v6",
+    },
+    flow: {
+      title: ui.common.flow,
+      detail: ui.onboard.tabs.flow,
+      icon: "M5 6h14v9H8l-3 4z",
+    },
+    digest: {
+      title: ui.nav.digest,
+      detail: ui.onboard.tabs.digest,
+      icon: "M4 4h16v16H4zM8 9h8M8 13h8M8 17h5",
+    },
+    done: {
+      title: ui.common.done,
+      detail: ui.onboard.tabs.done,
+      icon: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M8.5 12.5l2.2 2.2 4.8-5",
+    },
+  };
 
   function applyExtracted(extracted: {
     name?: string;
@@ -184,9 +199,6 @@ export function OnboardWizard(props: Props) {
     if (t(extracted.intro)) setIntro(t(extracted.intro));
     if (t(extracted.venueAddress)) setVenueAddress(t(extracted.venueAddress));
     if (t(extracted.venueHours)) setVenueHours(t(extracted.venueHours));
-    if (extracted.chatLanguage && isChatLanguage(extracted.chatLanguage)) {
-      setChatLanguage(extracted.chatLanguage);
-    }
   }
 
   async function extractFrom(text: string): Promise<boolean> {
@@ -284,10 +296,10 @@ export function OnboardWizard(props: Props) {
         reservationConfig,
         documentConfig: documentsEnabled
           ? {
-              unrecognizedIntro: docUnrecognizedIntro,
-              rules: docRules,
-              maxRejectTries: docMaxRejectTries,
-              rejectCooldownMinutes: docRejectCooldownMinutes,
+              unrecognizedIntro: props.documentConfig?.unrecognizedIntro ?? "",
+              rules: props.documentConfig?.rules ?? MORTGAGE_RULES,
+              maxRejectTries: props.documentConfig?.maxRejectTries ?? 5,
+              rejectCooldownMinutes: props.documentConfig?.rejectCooldownMinutes ?? 5,
             }
           : undefined,
         persona: cleanDraft(persona),
@@ -299,7 +311,7 @@ export function OnboardWizard(props: Props) {
       setError(data.error ?? ui.onboard.saveFailed);
       return;
     }
-    setStep(3);
+    setStep(steps.indexOf("done"));
   }
 
   function toggleReservationCollect(id: string) {
@@ -346,24 +358,36 @@ export function OnboardWizard(props: Props) {
   }
 
   return (
-    <div className="stack form-narrow">
-      <div className="wizard-steps">
-        {WIZARD_STEPS.map((_, i) => (
+    <div className="settings-workspace">
+      <div className="settings-shell">
+      <nav className="settings-nav" aria-label={ui.page.setupTitle}>
+        {steps.map((id, i) => (
           <button
-            key={stepTitles[i]}
+            key={id}
             type="button"
-            className={`wizard-step${i === step ? " active" : ""}${i < step ? " done" : ""}`}
+            className={id === stepId ? "selected" : undefined}
+            aria-current={id === stepId ? "step" : undefined}
             onClick={() => setStep(i)}
           >
-            {stepTitles[i]}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d={stepMeta[id].icon} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>
+              <strong>{stepMeta[id].title}</strong>
+              <small>{stepMeta[id].detail}</small>
+            </span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </button>
         ))}
-      </div>
+      </nav>
 
+      <div className="settings-content">
+      {stepId === "digest" ? props.digest : (
       <div className="card stack">
-        <p className="muted">{stepLabel(ui, Math.min(step + 1, 4), 4)}</p>
 
-        {step === 0 ? (
+        {stepId === "knowledge" ? (
           <>
             <h2>{ui.common.knowledge}</h2>
             <p className="muted">{ui.onboard.knowledgeHint}</p>
@@ -408,26 +432,9 @@ export function OnboardWizard(props: Props) {
           </>
         ) : null}
 
-        {step === 1 ? (
+        {stepId === "business" ? (
           <>
             <h2>{ui.common.business}</h2>
-            <fieldset>
-              <legend>{ui.onboard.agentLanguageLegend}</legend>
-              <p className="muted">{ui.onboard.agentLanguageHint}</p>
-              <div className="segmented">
-                {(["multi", "he", "en"] as const).map((id) => (
-                  <label key={id} className={chatLanguage === id ? "selected" : ""}>
-                    <input
-                      type="radio"
-                      name="chatLanguage"
-                      checked={chatLanguage === id}
-                      onChange={() => setChatLanguage(id)}
-                    />
-                    {ui.chatLanguage[id].title}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
             <div className="row">
               <label>
                 {ui.onboard.fieldName}
@@ -515,38 +522,6 @@ export function OnboardWizard(props: Props) {
               </div>
             </details>
             ) : null}
-            <fieldset className="persona-onboard">
-              <legend>{ui.persona.stepStyle}</legend>
-              <p className="muted">{ui.persona.blurb}</p>
-              <PresetGallery
-                value={persona.presetId}
-                onPick={(id) => personaDispatch({ type: "preset", id })}
-                ui={ui.persona}
-                sampleLang={chatLanguage === "en" ? "en" : "he"}
-              />
-              <div className="persona-onboard-identity">
-                <label>
-                  <span>{ui.persona.agentName}</span>
-                  <input
-                    value={persona.agentName}
-                    placeholder={ui.persona.agentNamePlaceholder}
-                    onChange={(e) => personaDispatch({ type: "name", value: e.target.value })}
-                  />
-                </label>
-                <div>
-                  <span>{ui.persona.gender}</span>
-                  <SegmentedControl
-                    label={ui.persona.gender}
-                    value={persona.gender}
-                    options={(["female", "male"] as const).map((g) => ({
-                      value: g,
-                      label: ui.persona.genderOptions[g],
-                    }))}
-                    onChange={(value) => personaDispatch({ type: "set", key: "gender", value })}
-                  />
-                </div>
-              </div>
-            </fieldset>
             <div className="wizard-footer">
               <button type="button" className="btn-secondary" onClick={() => setStep(0)}>
                 {ui.common.back}
@@ -558,7 +533,7 @@ export function OnboardWizard(props: Props) {
           </>
         ) : null}
 
-        {step === 2 ? (
+        {stepId === "flow" ? (
           <>
             <h2>{ui.common.flow}</h2>
             <fieldset>
@@ -592,48 +567,6 @@ export function OnboardWizard(props: Props) {
                 })}
               </div>
             </fieldset>
-            {documentsEnabled ? (
-              <fieldset>
-                <legend>{ui.documentsUi.settingsTitle}</legend>
-                <p className="muted rules-hint">{ui.documentsUi.rulesHint}</p>
-                <p className="muted">{ui.documentsUi.keyOnSources}</p>
-                <label>
-                  {ui.documentsUi.unrecognizedIntro}
-                  <textarea
-                    rows={3}
-                    value={docUnrecognizedIntro}
-                    onChange={(e) => setDocUnrecognizedIntro(e.target.value)}
-                  />
-                </label>
-                <IntroFieldChips
-                  onInsert={(token) => appendToken(docUnrecognizedIntro, setDocUnrecognizedIntro, token)}
-                />
-                <p className="muted">{ui.documentsUi.unrecognizedIntroHint}</p>
-                <label>
-                  {ui.documentsUi.maxRejectTries}
-                  <input
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={docMaxRejectTries}
-                    onChange={(e) => setDocMaxRejectTries(e.target.value)}
-                  />
-                </label>
-                <p className="muted">{ui.documentsUi.maxRejectTriesHint}</p>
-                <label>
-                  {ui.documentsUi.rejectCooldownMinutes}
-                  <input
-                    type="number"
-                    min={1}
-                    max={1440}
-                    value={docRejectCooldownMinutes}
-                    onChange={(e) => setDocRejectCooldownMinutes(e.target.value)}
-                  />
-                </label>
-                <p className="muted">{ui.documentsUi.rejectCooldownMinutesHint}</p>
-                <RulesEditor value={docRules} onChange={setDocRules} copy={ui.documentsUi.editor} />
-              </fieldset>
-            ) : null}
             {bookingEnabled ? (
               <>
               <fieldset>
@@ -817,7 +750,7 @@ export function OnboardWizard(props: Props) {
                 type="button"
                 className="btn"
                 onClick={save}
-                disabled={saving || (reservationsEnabled && !bookingLinkValid) || (documentsEnabled && !rulesOk)}
+                disabled={saving || (reservationsEnabled && !bookingLinkValid)}
                 aria-busy={saving}
               >
                 {saving ? ui.common.saving : ui.common.save}
@@ -826,15 +759,13 @@ export function OnboardWizard(props: Props) {
           </>
         ) : null}
 
-        {step === 3 ? (
+        {stepId === "done" ? (
           <>
             <h2>{ui.common.done}</h2>
             <p className="muted">{ui.onboard.doneHint}</p>
             <dl className="detail-list">
               <dt>{ui.onboard.fieldName}</dt>
               <dd>{name}</dd>
-              <dt>{ui.onboard.agentLanguageLegend}</dt>
-              <dd>{ui.chatLanguage[chatLanguage].title}</dd>
               <dt>{ui.onboard.capabilitiesLegend}</dt>
               <dd>
                 {capabilities.length
@@ -854,6 +785,9 @@ export function OnboardWizard(props: Props) {
         ) : null}
 
         {error ? <p className="muted">{error}</p> : null}
+      </div>
+      )}
+      </div>
       </div>
     </div>
   );

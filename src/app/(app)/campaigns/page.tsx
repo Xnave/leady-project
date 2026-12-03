@@ -1,12 +1,15 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/PageHeader";
 import { CampaignTemplates } from "@/components/campaigns/CampaignTemplates";
 import { absTime } from "@/components/crm/format";
 import { listCampaigns } from "@/lib/campaigns/manage";
-import { campaignPageAccess } from "@/lib/campaigns/page-data";
+import { templatePageAccess } from "@/lib/campaigns/page-data";
 import { campaignSendWindow, nextCampaignPass } from "@/lib/campaigns/rules";
 import { termsAccepted } from "@/lib/campaigns/settings";
 import { footerPhone, tenantWhatsAppAccount } from "@/lib/campaigns/store";
+import { whatsAppPaymentForTenant } from "@/lib/channels/whatsapp-payment";
+import { DOCUMENT_REQUEST_BODY, DOCUMENT_REQUEST_EXAMPLES } from "@/lib/documents/request-template";
 import { getUiLang } from "@/lib/cookies";
 import { prisma } from "@/lib/db";
 import { uiCopy } from "@/lib/ui";
@@ -14,18 +17,23 @@ import { uiCopy } from "@/lib/ui";
 export const dynamic = "force-dynamic";
 
 /** Client campaigns add-on: campaigns (default) and templates tabs. */
-export default async function CampaignsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  const { tenantId, settings } = await campaignPageAccess();
-  const tab = (await searchParams).tab === "templates" ? "templates" : "campaigns";
+export default async function CampaignsPage({ searchParams }: { searchParams: Promise<{ tab?: string; new?: string }> }) {
+  const params = await searchParams;
+  const tab = params.tab === "templates" ? "templates" : "campaigns";
+  const { tenantId, settings } = await templatePageAccess();
+  if (tab === "campaigns" && !settings.enabled) redirect("/campaigns?tab=templates");
+  const documentTemplate = tab === "templates" && params.new === "documents";
   const lang = await getUiLang();
   const ui = uiCopy(lang);
   const run = ui.campaigns.run;
 
   const tabs = (
     <nav className="campaign-tabs" aria-label={ui.campaigns.title}>
-      <Link href="/campaigns" className={tab === "campaigns" ? "active" : ""} aria-current={tab === "campaigns" ? "page" : undefined}>
-        {run.tabs.campaigns}
-      </Link>
+      {settings.enabled ? (
+        <Link href="/campaigns" className={tab === "campaigns" ? "active" : ""} aria-current={tab === "campaigns" ? "page" : undefined}>
+          {run.tabs.campaigns}
+        </Link>
+      ) : null}
       <Link href="/campaigns?tab=templates" className={tab === "templates" ? "active" : ""} aria-current={tab === "templates" ? "page" : undefined}>
         {run.tabs.templates}
       </Link>
@@ -33,9 +41,10 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
   );
 
   if (tab === "templates") {
-    const [account, tenant] = await Promise.all([
+    const [account, tenant, payment] = await Promise.all([
       tenantWhatsAppAccount(tenantId),
       prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
+      whatsAppPaymentForTenant(tenantId),
     ]);
     // Same number in "Sent from" and in the template footer that Meta receives.
     const phone = footerPhone(account);
@@ -50,6 +59,14 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
           adPrefixEnabled={settings.adPrefixEnabled}
           business={{ name: tenant?.name ?? "", phone }}
           whatsappPhone={phone || null}
+          paymentCopy={ui.whatsappPayment}
+          initialPayment={payment}
+          startCreating={documentTemplate}
+          initialTitle={documentTemplate ? "איסוף מסמכים" : ""}
+          initialLanguage={documentTemplate ? "he" : undefined}
+          initialBody={documentTemplate ? DOCUMENT_REQUEST_BODY : ""}
+          initialExamples={documentTemplate ? [...DOCUMENT_REQUEST_EXAMPLES] : []}
+          requireDocumentList={documentTemplate}
         />
       </div>
     );

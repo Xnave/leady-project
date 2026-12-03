@@ -9,6 +9,7 @@ import { prisma } from "@/lib/db";
 import { formatPhoneDisplay, isDemoLead, leadDisplayName } from "@/lib/leads";
 import { isTestLead, type DocumentConfig } from "@/lib/flow/document-config";
 import {
+  advisorRequestLabels,
   checklistPieces,
   dossierStateOf,
   groupChecklistRows,
@@ -18,7 +19,7 @@ import {
 import { docLabel, stageLabel, type RulesDocument } from "./rules";
 import { nextCollectionStageId, releasedStageId } from "./mortgage-rules";
 import { isOutstanding, type DossierState, type SlotState } from "./validate";
-import { CLIENT_TASK_REASONS, CHECKLIST_REVIEW_REASON } from "./review-task";
+import { CLIENT_TASK_REASONS, CHECKLIST_REVIEW_REASON, leadReplyLang } from "./review-task";
 import { getConnector } from "@/lib/client-sources/registry";
 
 export const CLIENT_TABS = ["needs", "invited", "collecting", "done", "all"] as const;
@@ -455,9 +456,13 @@ export type ClientCaseDTO = {
   invite: InviteView | null;
   waves: CaseWave[];
   nextWave: { id: string; label: string } | null;
-  catalog: { docType: string; label: string; topic: string; open: boolean }[];
+  catalog: { docType: string; label: string; ask: string; topic: string; open: boolean }[];
   log: CaseFileLog[];
   lastLeadMessageAt: string | null;
+  /** Language the free-text document request is written in. */
+  replyLang: "en" | "he";
+  /** Channel the lead writes on. The 24h window applies to WhatsApp. */
+  channel: string;
   stuckDays: number;
   hasConversation: boolean;
 };
@@ -525,7 +530,10 @@ export async function loadClientCase(opts: {
 }): Promise<ClientCaseDTO | null> {
   const { tenantId, lang } = opts;
   const now = new Date();
-  const lead = await prisma.lead.findFirst({ where: { tenantId, id: opts.key }, select: LEAD_SELECT });
+  const lead = await prisma.lead.findFirst({
+    where: { tenantId, id: opts.key },
+    select: { ...LEAD_SELECT, channel: { select: { provider: true } } },
+  });
   if (!lead) return null;
   // CRM details, when the same person was also synced as a contact.
   const sent = await prisma.campaignSend.findFirst({
@@ -554,7 +562,7 @@ export async function loadClientCase(opts: {
   }
 
   const contactView = contact ? crmDetails(contact, lang) : null;
-  const [config, dossier, conversations, task] = await Promise.all([
+  const [config, dossier, conversations, task, replyLang] = await Promise.all([
     loadDocumentConfig(tenantId),
     lead
       ? prisma.dossier.findFirst({ where: { tenantId, leadId: lead.id }, orderBy: { createdAt: "desc" } })
@@ -565,6 +573,7 @@ export async function loadClientCase(opts: {
       orderBy: { createdAt: "desc" },
       select: { id: true, reason: true, payload: true, createdAt: true },
     }),
+    lead ? leadReplyLang(tenantId, lead.id) : Promise.resolve("he" as const),
   ]);
   const payload = (task?.payload ?? {}) as { summary?: unknown };
   const taskView = task
@@ -584,6 +593,8 @@ export async function loadClientCase(opts: {
     testOnly: !config?.apiKeyEnc,
     contact: contactView,
     lastLeadMessageAt: lead?.lastLeadMessageAt?.toISOString() ?? null,
+    replyLang,
+    channel: lead.channel.provider,
     hasConversation: conversations > 0,
     invite: sent ? campaignInvite(sent).invite : null,
   };
@@ -655,9 +666,11 @@ export async function loadClientCase(opts: {
         .filter(([docType]) => docType !== "id_card_back")
         .map(([docType, def]) => {
           const topic = rules.requirements.find((item) => item.docType === docType)?.stage ?? "";
+          const label = def.labels[lang] ?? docType;
           return {
             docType,
-            label: def.labels[lang] ?? docType,
+            label,
+            ask: advisorRequestLabels(state, rules, [docType], lang).join(", ") || label,
             topic: topic ? stageLabel(rules, topic, lang) : "",
             open: outstanding.has(docType),
           };

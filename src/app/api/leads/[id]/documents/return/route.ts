@@ -5,7 +5,7 @@ import { resolveStaffActor } from "@/lib/admin-decisions";
 import { returnChecklistDocuments } from "@/lib/documents/dossier";
 import { closeChecklistReview, leadReplyLang } from "@/lib/documents/review-task";
 import { sendStaffReply } from "@/lib/staff-reply";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 
 const Body = z.object({
   groups: z
@@ -19,7 +19,7 @@ const Body = z.object({
  * an open review task; an open one is closed as declined.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("documents.request");
   if (access instanceof Response) return access;
   const { tenantId } = access;
   const { id: leadId } = await params;

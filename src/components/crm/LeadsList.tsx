@@ -7,6 +7,7 @@ import type { CrmCounts, CrmTab, LeadRowDTO } from "@/lib/crm/view";
 import { isQueueTab, type FollowUpReason, type PipelineStage } from "@/lib/crm/types";
 import type { UiCopy } from "@/lib/ui";
 import { BulkBar } from "./BulkBar";
+import { Icon } from "./Icon";
 import { LeadsGrid } from "./LeadsGrid";
 import { LeadsHeader } from "./LeadsHeader";
 import { LeadPeek } from "./LeadPeek";
@@ -205,25 +206,44 @@ function LeadsListInner({ initialRows, counts, total, tab, stage, reason, channe
 
   return (
     <div className="crm-page">
-      <LeadsHeader ui={ui} q={qInput} onQ={onQ} searchRef={searchRef} />
+      <LeadsHeader ui={ui} />
       <ListBar
         tab={view.tab}
-        channel={view.channel}
         counts={counts}
         ui={ui}
         onTab={(t) => navigate({ tab: t, channel: view.channel, q: qInput })}
-        onChannel={(c) => navigate({ ...view, channel: c, q: qInput })}
       />
       <SubFilter
         tab={view.tab}
         stage={view.stage}
         reason={view.reason}
+        channel={view.channel}
         counts={counts}
         ui={ui}
         wonLabel={wonLabel}
         onStage={(st) => navigate({ ...view, stage: st, reason: undefined, q: qInput })}
         onReason={(r) => navigate({ ...view, reason: r, stage: undefined, q: qInput })}
+        onChannel={(c) => navigate({ ...view, channel: c, q: qInput })}
       />
+      <div className="crm-list-search">
+        <label className="crm-search">
+          <Icon name="search" />
+          <input
+            ref={searchRef}
+            type="search"
+            value={qInput}
+            onChange={(e) => onQ(e.target.value)}
+            placeholder={ui.crm.search}
+            aria-label={ui.crm.search}
+            aria-keyshortcuts="/"
+            enterKeyHint="search"
+            autoComplete="off"
+          />
+          <kbd className="crm-kbd" aria-hidden="true">
+            /
+          </kbd>
+        </label>
+      </div>
       <LeadsGrid
         rows={rows}
         tab={view.tab}

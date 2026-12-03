@@ -1,16 +1,15 @@
 import { NextResponse } from "next/server";
-import { isInviteRole } from "@/lib/org-roles";
-import { inviteTeamMember, requireTeamManager } from "@/lib/team";
+import { inviteTeamMember, requireTeamPermission } from "@/lib/team";
 
 export async function POST(req: Request) {
   try {
-    const actor = await requireTeamManager();
-    const body = (await req.json().catch(() => ({}))) as { email?: string; role?: string };
+    const actor = await requireTeamPermission("team.invite");
+    const body = (await req.json().catch(() => ({}))) as { email?: string; roleId?: string };
     const email = String(body.email ?? "").trim();
-    const role = body.role;
+    const roleId = String(body.roleId ?? "");
     if (!email) return NextResponse.json({ error: "Email required" }, { status: 400 });
-    if (!isInviteRole(role)) return NextResponse.json({ error: "Role must be admin or member" }, { status: 400 });
-    const result = await inviteTeamMember(actor, email, role);
+    if (!roleId) return NextResponse.json({ error: "Role required" }, { status: 400 });
+    const result = await inviteTeamMember(actor, email, roleId);
     return NextResponse.json({ ok: true, ...result });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Failed";

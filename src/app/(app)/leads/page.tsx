@@ -5,7 +5,7 @@ import { isFollowUpReason, isPipelineStage } from "@/lib/crm/types";
 import { loadWonLabel } from "@/lib/crm/won-label";
 import { logCrmPerf } from "@/lib/perf";
 import { requireTenantIdForPage } from "@/lib/tenant";
-import { canManageTenant } from "@/lib/tenant-role";
+import { actorHasPermission } from "@/lib/tenant-role";
 import { campaignsEnabled } from "@/lib/campaigns/store";
 import { uiCopy } from "@/lib/ui";
 
@@ -29,7 +29,7 @@ export default async function LeadsPage({
   const page = Math.max(1, Number(sp.page) || 1);
   const stage = isPipelineStage(sp.stage) ? sp.stage : undefined;
   const reason = isFollowUpReason(sp.reason) ? sp.reason : undefined;
-  const channel = sp.ch === "whatsapp" || sp.ch === "instagram" ? sp.ch : undefined;
+  const channel = sp.ch === "whatsapp" || sp.ch === "instagram" || sp.ch === "facebook" ? sp.ch : undefined;
   const q = sp.q?.trim() ?? "";
   const showDemo = sp.demo === "1";
 
@@ -66,7 +66,7 @@ export default async function LeadsPage({
     ms: Date.now() - started,
   });
 
-  const canSendCampaign = (await canManageTenant()) && (await campaignsEnabled(tenantId));
+  const canSendCampaign = (await actorHasPermission("campaigns.send")) && (await campaignsEnabled(tenantId));
 
   return (
     <LeadsList

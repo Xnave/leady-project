@@ -1,16 +1,24 @@
 import Link from "next/link";
 import { Icon } from "@/components/crm/Icon";
-import { initials, relTime } from "@/components/crm/format";
+import { initials } from "@/components/crm/format";
 import {
-  CLIENT_TABS,
   CLIENTS_CASE_PAGE,
   type ClientCaseDTO,
   type ClientRowDTO,
   type ClientTab,
-  type Segment,
 } from "@/lib/documents/clients-view";
+import { formatPhoneDisplay } from "@/lib/leads";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 import { ClientCase } from "./ClientCase";
+
+const TAB_ORDER: ClientTab[] = ["all", "needs", "collecting", "done"];
+const AVATAR_TONES = ["mint", "clay", "gold", "teal"] as const;
+
+function avatarTone(name: string): (typeof AVATAR_TONES)[number] {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 33 + name.charCodeAt(i)) >>> 0;
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
 
 export type ClientsQuery = { tab: ClientTab; q: string; showTest: boolean; page: number };
 
@@ -24,17 +32,6 @@ export function clientsHref(path: string, query: ClientsQuery, over: Partial<Cli
   if (next.page > 1) qs.set("page", String(next.page));
   const s = qs.toString();
   return s ? `${path}?${s}` : path;
-}
-
-function Progress({ segments, label }: { segments: Segment[]; label: string }) {
-  if (!segments.length) return null;
-  return (
-    <span className="cl-progress" role="img" aria-label={label}>
-      {segments.map((segment, index) => (
-        <span key={index} className={`cl-seg ${segment}`} />
-      ))}
-    </span>
-  );
 }
 
 function StateChip({ row, ui }: { row: ClientRowDTO; ui: UiCopy }) {
@@ -71,44 +68,33 @@ function ClientRow({
   href,
   active,
   ui,
-  lang,
-  now,
 }: {
   row: ClientRowDTO;
   href: string;
   active: boolean;
   ui: UiCopy;
-  lang: UiLang;
-  now: Date;
 }) {
   const t = ui.clientsUi;
-  const progress = row.total ? fillUi(t.progress, { done: row.done, total: row.total }) : "";
+  const phone = formatPhoneDisplay(row.phone);
+  const pct = row.total ? Math.round((100 * row.done) / row.total) : 0;
   return (
     <li>
-      <Link href={href} className={`cl-row${active ? " active" : ""}`} aria-current={active ? "page" : undefined} scroll={false}>
-        <span className={`cl-avatar ${row.state}`} aria-hidden="true">{initials(row.name)}</span>
+      <Link href={href} className={`cl-row${active ? " active" : ""}${row.state === "needs_you" ? " needs" : ""}`} aria-current={active ? "page" : undefined} scroll={false}>
+        <span className={`cl-avatar ${avatarTone(row.name)}`} aria-hidden="true">{initials(row.name)}</span>
         <span className="cl-row-main">
-          <span className="cl-row-top">
-            <bdi className="cl-name">{row.name}</bdi>
-            {row.test ? <span className="cl-chip test">{t.testChip}</span> : null}
-            <span className="cl-time">
-              {row.lastActivity ? relTime(row.lastActivity, lang, now) : ""}
+          <bdi className="cl-name">{row.name}</bdi>
+          {phone ? <span className="cl-row-phone" dir="ltr">{phone}</span> : null}
+          {row.total ? (
+            <span className="cl-row-meter">
+              <span className="cl-mini-track" aria-hidden="true"><i style={{ width: `${pct}%` }} /></span>
+              <span>{fillUi(t.fileShort, { done: row.done, total: row.total })}</span>
             </span>
-          </span>
-          <span className="cl-row-bottom">
-            {row.total ? (
-              <>
-                <Progress segments={row.segments} label={progress} />
-                <span className="cl-count">{progress}</span>
-              </>
-            ) : (
-              <span className="cl-phone" dir="ltr">{row.phone}</span>
-            )}
-            <StateChip row={row} ui={ui} />
-          </span>
-          {row.waveCount > 1 && row.total ? (
-            <span className="cl-wave">{fillUi(t.waveOf, { n: row.waveIndex + 1, total: row.waveCount })} · {row.waveLabel}</span>
           ) : null}
+        </span>
+        <span className="cl-row-end">
+          {row.test ? <span className="cl-chip test">{t.testChip}</span> : null}
+          <StateChip row={row} ui={ui} />
+          {row.waveLabel ? <span className="cl-row-kind">{row.waveLabel}</span> : null}
         </span>
       </Link>
     </li>
@@ -154,21 +140,11 @@ export function ClientsScreen({
       {testOnly ? <p className="cl-testmode">{t.testMode}</p> : null}
 
       <div className="cl-split">
-        <section className="cl-listpane" aria-label={t.title}>
-          <nav className="cl-tabs" aria-label={t.title}>
-            {CLIENT_TABS.map((tab) => (
-              <Link
-                key={tab}
-                href={clientsHref("/clients", query, { tab, page: 1 })}
-                className={`cl-tab${tab === "needs" && counts.needs > 0 ? " needs" : ""}`}
-                aria-current={tab === query.tab ? "page" : undefined}
-                scroll={false}
-              >
-                {t.tabs[tab]}
-                <span className="cl-tab-count">{counts[tab]}</span>
-              </Link>
-            ))}
-          </nav>
+        <section className="cl-listpane" aria-label={t.listTitle}>
+          <div className="cl-pane-head">
+            <h2>{t.listTitle}</h2>
+            <span className="muted">{fillUi(t.listOf, { shown: rows.length, total })}</span>
+          </div>
 
           <form className="cl-search" method="get" action="/clients" role="search">
             <input type="hidden" name="tab" value={query.tab} />
@@ -185,6 +161,21 @@ export function ClientsScreen({
             ) : null}
           </form>
 
+          <nav className="cl-tabs" aria-label={t.title}>
+            {TAB_ORDER.map((tab) => (
+              <Link
+                key={tab}
+                href={clientsHref("/clients", query, { tab, page: 1 })}
+                className={`cl-tab${tab === "needs" && counts.needs > 0 ? " needs" : ""}`}
+                aria-current={tab === query.tab ? "page" : undefined}
+                scroll={false}
+              >
+                {t.tabs[tab]}
+                <span className="cl-tab-count">{counts[tab]}</span>
+              </Link>
+            ))}
+          </nav>
+
           {rows.length === 0 ? (
             <div className="cl-empty">
               <span className="cl-empty-icon" aria-hidden="true"><Icon name="inbox" /></span>
@@ -199,8 +190,6 @@ export function ClientsScreen({
                   href={clientsHref(`/clients/${row.key}`, query)}
                   active={row.key === selectedKey}
                   ui={ui}
-                  lang={lang}
-                  now={now}
                 />
               ))}
             </ul>

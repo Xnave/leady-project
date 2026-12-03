@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { sendStaffReply } from "@/lib/staff-reply";
-import { requireTenantId } from "@/lib/tenant";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 import { safeRefreshLeadState } from "@/lib/crm/refresh";
 
 /** Staff reply on a lead conversation (role=human), never as the customer. */
@@ -9,8 +9,10 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const access = await tenantPermissionOr403("crm.reply");
+  if (access instanceof Response) return access;
   const { id: leadId } = await params;
-  const tenantId = await requireTenantId();
+  const tenantId = access.tenantId;
   const body = (await req.json()) as { conversationId?: string; text?: string };
   const text = body.text?.trim() ?? "";
   if (!text) return NextResponse.json({ error: "Empty message" }, { status: 400 });

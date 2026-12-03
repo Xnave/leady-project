@@ -1,19 +1,35 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 import { bindZernioChannel } from "@/lib/channels/zernio-connect";
+import {
+  encodeFacebookConnectGrant,
+  FACEBOOK_CONNECT_COOKIE,
+  userProfileFromCallback,
+} from "@/lib/channels/facebook-connect";
 import { appOrigin } from "@/lib/request-url";
+import type { ZernioPlatform } from "@/lib/zernio";
+
+function providerFromCallback(url: URL): ZernioPlatform {
+  const connected = url.searchParams.get("connected") ?? "";
+  const platform = url.searchParams.get("platform") ?? "";
+  if (connected === "instagram" || platform === "instagram") return "instagram";
+  if (connected === "facebook" || platform === "facebook" || url.searchParams.get("tempToken")) {
+    return "facebook";
+  }
+  return "whatsapp";
+}
 
 export async function GET(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("channels.manage");
   if (access instanceof Response) return access;
   const { tenantId } = access;
   const url = new URL(req.url);
   const profileId = url.searchParams.get("profileId") ?? "";
   const accountId = url.searchParams.get("accountId") ?? "";
   const username = url.searchParams.get("username") ?? "";
-  const connected = url.searchParams.get("connected") ?? "whatsapp";
-  const provider = connected === "instagram" ? "instagram" : "whatsapp";
+  const tempToken = url.searchParams.get("tempToken") ?? "";
+  const provider = providerFromCallback(url);
   const appUrl = appOrigin();
   const fail = (msg: string) =>
     NextResponse.redirect(`${appUrl}/channels?error=${encodeURIComponent(msg)}`);
@@ -32,11 +48,27 @@ export async function GET(req: Request) {
     return fail(detail);
   }
 
-  if (!profileId || !accountId) return fail("missing_callback");
+  if (!profileId) return fail("missing_callback");
   const tenant = await prisma.tenant.findFirst({ where: { id: tenantId } });
   if (!tenant?.zernioProfileId || tenant.zernioProfileId !== profileId) {
     return fail("profile_mismatch");
   }
+
+  if (provider === "facebook" && tempToken && !accountId) {
+    const pending = NextResponse.redirect(`${appUrl}/channels?facebookPages=1`);
+    pending.cookies.set(
+      FACEBOOK_CONNECT_COOKIE,
+      encodeFacebookConnectGrant({
+        profileId,
+        tempToken,
+        userProfile: userProfileFromCallback(url),
+      }),
+      { httpOnly: true, sameSite: "lax", path: "/", maxAge: 600, secure: process.env.NODE_ENV === "production" },
+    );
+    return pending;
+  }
+
+  if (!accountId) return fail("missing_callback");
   try {
     await bindZernioChannel({
       tenantId,
@@ -49,6 +81,6 @@ export async function GET(req: Request) {
     console.error("zernio callback bind failed", err);
     return fail("bind_failed");
   }
-  const flag = provider === "instagram" ? "instagram" : "1";
+  const flag = provider === "instagram" ? "instagram" : provider === "facebook" ? "facebook" : "1";
   return NextResponse.redirect(`${appUrl}/channels?connected=${flag}`);
 }

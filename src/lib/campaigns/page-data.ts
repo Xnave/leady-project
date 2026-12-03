@@ -2,17 +2,23 @@ import { redirect } from "next/navigation";
 import { getConnector } from "@/lib/client-sources/registry";
 import { prisma } from "@/lib/db";
 import { formatPhoneDisplay } from "@/lib/leads";
-import { requireTenantRoleForPage } from "@/lib/tenant-role";
+import { requirePermissionForPage } from "@/lib/tenant-role";
 import type { UiLang } from "@/lib/ui";
 import { loadCampaignSettings, tenantWhatsAppAccount } from "./store";
 import { expectedParamCount } from "./manage";
 
+/** Owner/admin page guard. Templates stay available when the campaigns add-on is off. */
+export async function templatePageAccess() {
+  const access = await requirePermissionForPage("campaigns");
+  const settings = await loadCampaignSettings(access.tenantId);
+  return { ...access, settings };
+}
+
 /** Owner/admin page guard for the campaigns add-on. */
 export async function campaignPageAccess() {
-  const access = await requireTenantRoleForPage("manager");
-  const settings = await loadCampaignSettings(access.tenantId);
-  if (!settings.enabled) redirect("/");
-  return { ...access, settings };
+  const access = await templatePageAccess();
+  if (!access.settings.enabled) redirect("/");
+  return access;
 }
 
 export type EditorTemplate = { id: string; title: string; text: string; body: string; category: string; paramCount: number; examples: string[] };
