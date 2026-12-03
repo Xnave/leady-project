@@ -30,22 +30,21 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The step may fail. The job still succeeds, and the next step records a warning.
-      # A failed job check blocks the merge button even when the check is not required.
+      # Exit 0 either way. A failed step still publishes a failure annotation, and
+      # GitHub then marks the pull request unstable and blocks the merge button.
       - name: Schema matches staging
-        id: diff
-        continue-on-error: true
         env:
           DATABASE_URL_FROM_ENV: "1"
           DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
-        run: pnpm db:diff:check:staging
-      - name: Staging diff is a warning
-        if: always()
         run: |
-          if [[ "${{ steps.diff.outcome }}" == "success" ]]; then
+          set +e
+          pnpm db:diff:check:staging
+          code=$?
+          set -e
+          if [[ "$code" -eq 0 ]]; then
             echo "Staging matches schema.prisma"
           else
-            echo "::warning::Staging schema differs from schema.prisma. This does not block the merge. The SQL is in the previous step."
+            echo "::warning::Staging schema differs from schema.prisma. This does not block the merge. The SQL is above."
           fi
 
   production:
