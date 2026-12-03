@@ -8378,10 +8378,14 @@ input:focus-visible + .cl-pick-box { box-shadow: var(--ring); }
 .team-shown { margin: 0; padding: 8px 18px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--fs-2xs); }
 .team-member-list, .team-pending ul { list-style: none; margin: 0; padding: 0; }
 .team-member-row {
-  display: grid; grid-template-columns: 36px minmax(150px, 1.4fr) minmax(160px, 1fr) auto;
+  display: grid; grid-template-columns: 36px minmax(0, 1fr) 7.5rem 8.75rem;
   align-items: center; gap: 12px; padding: 13px 17px; border-bottom: 1px solid var(--line);
 }
 .team-member-identity, .team-member-role { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.team-member-role strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-member-role select { width: 100%; }
+.team-member-actions { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; }
+.team-member-actions .btn-secondary { min-height: 32px; padding-inline: 10px; white-space: nowrap; }
 .team-member-identity strong, .team-member-role strong { font-size: var(--fs-xs); }
 .team-member-identity span, .team-member-role small, .team-pending small { overflow: hidden; color: var(--muted); font-size: var(--fs-2xs); text-overflow: ellipsis; white-space: nowrap; }
 .team-empty { padding: 24px; text-align: center; color: var(--muted); font-size: var(--fs-xs); }

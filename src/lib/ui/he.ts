@@ -710,6 +710,8 @@ export const he: UiCopy = {
     promote: "הפוך לאדמין",
     demote: "הפוך לחבר",
     remove: "הסרה",
+    editMember: "עריכה",
+    cancelEdit: "ביטול",
     revoke: "ביטול",
     loadFailed: "טעינת הצוות נכשלה",
     empty: "עדיין אין.",

@@ -35,6 +35,7 @@ type Payload = {
   roles: Role[];
   canInvite: boolean;
   canEditRoles: boolean;
+  actorUserId?: string;
   actorRole?: "owner" | "admin" | "member";
   error?: string;
 };
@@ -64,6 +65,7 @@ export function TeamClient({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [selectedRoleId, setSelectedRoleId] = useState("");
   const [draftName, setDraftName] = useState("");
   const [newPermissions, setNewPermissions] = useState<string[]>([]);
@@ -122,14 +124,14 @@ export function TeamClient({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, roleId }),
     });
-    const json = (await res.json()) as { error?: string; pending?: boolean };
+    const json = (await res.json()) as { error?: string; pending?: boolean; mode?: string };
     setBusy(false);
     if (!res.ok) {
       setNotice(json.error ?? labels.loadFailed);
       return;
     }
     setEmail("");
-    if (json.pending) setNotice(labels.inviteClaimOnSignIn);
+    if (json.pending || json.mode === "pending_signin") setNotice(labels.inviteClaimOnSignIn);
     await load();
   }
 
@@ -146,6 +148,7 @@ export function TeamClient({
       setNotice(json.error ?? labels.loadFailed);
       return;
     }
+    setEditingUserId(null);
     await load();
   }
 
@@ -329,7 +332,14 @@ export function TeamClient({
         </div>
         <p className="team-shown">{shown}</p>
         <ul className="team-member-list">
-          {filtered.map((member) => (
+          {filtered.map((member) => {
+            const roleLabel = member.role === "owner" ? labels.roleOwner : titleForId(member.roleId, member.roleName);
+            const manageable = Boolean(data?.canEditRoles)
+              && member.role !== "owner"
+              && member.userId !== data?.actorUserId
+              && (data?.actorRole === "owner" || member.role !== "admin");
+            const editing = editingUserId === member.userId;
+            return (
             <li key={member.userId} className="team-member-row">
               <span className="team-avatar">{initials(member.name, member.email ?? "")}</span>
               <div className="team-member-identity">
@@ -338,21 +348,29 @@ export function TeamClient({
               </div>
               <div className="team-member-role">
                 <small>{labels.roleColumn}</small>
-                {member.role === "owner" || !data?.canEditRoles ? (
-                  <strong>{member.role === "owner" ? labels.roleOwner : titleForId(member.roleId, member.roleName)}</strong>
-                ) : (
+                {editing ? (
                   <select value={member.roleId ?? ""} aria-label={labels.roleColumn} onChange={(e) => void setMemberRole(member.userId, e.target.value)} disabled={busy}>
                     {assignable.map((role) => (
                       <option key={role.id} value={role.id}>{roleTitle(role)}</option>
                     ))}
                   </select>
+                ) : (
+                  <strong>{roleLabel}</strong>
                 )}
               </div>
-              {member.role !== "owner" && data?.canEditRoles ? (
-                <button type="button" className="btn-secondary" disabled={busy} onClick={() => void remove(member.userId)}>{labels.remove}</button>
-              ) : <span />}
+              <div className="team-member-actions">
+                {editing ? (
+                  <button type="button" className="btn-secondary" disabled={busy} onClick={() => setEditingUserId(null)}>{labels.cancelEdit}</button>
+                ) : manageable ? (
+                  <>
+                    <button type="button" className="btn-secondary" disabled={busy} onClick={() => setEditingUserId(member.userId)}>{labels.editMember}</button>
+                    <button type="button" className="btn-secondary" disabled={busy} onClick={() => void remove(member.userId)}>{labels.remove}</button>
+                  </>
+                ) : null}
+              </div>
             </li>
-          ))}
+            );
+          })}
           {!filtered.length ? <li className="team-empty">{query ? labels.noMatches : labels.empty}</li> : null}
         </ul>
         {invites.length ? (

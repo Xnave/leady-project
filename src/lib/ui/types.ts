@@ -626,6 +626,8 @@ export type UiCopy = {
     promote: string;
     demote: string;
     remove: string;
+    editMember: string;
+    cancelEdit: string;
     revoke: string;
     loadFailed: string;
     empty: string;

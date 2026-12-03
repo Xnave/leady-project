@@ -13,6 +13,7 @@ export async function GET() {
     const can = (key: "team.invite" | "team.roles") => actor.role === "owner" || Boolean(granted?.has(key));
     return NextResponse.json({
       ...data,
+      actorUserId: actor.userId,
       actorRole: actor.role,
       canInvite: can("team.invite"),
       canEditRoles: can("team.roles"),

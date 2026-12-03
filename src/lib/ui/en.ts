@@ -710,6 +710,8 @@ export const en: UiCopy = {
     promote: "Make admin",
     demote: "Make member",
     remove: "Remove",
+    editMember: "Edit",
+    cancelEdit: "Cancel",
     revoke: "Revoke",
     loadFailed: "Could not load team",
     empty: "None yet.",

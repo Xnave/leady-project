@@ -12,7 +12,7 @@ import {
   isInviteRole,
   normalizeEmail,
 } from "@/lib/org-roles";
-import { loadTenantRoles, roleGrantsTeamAdmin, type PermissionKey, type RoleRecord } from "@/lib/permissions";
+import { loadTenantRoles, roleGrantsTeamAdmin, sanitizePermissions, type PermissionKey, type RoleRecord } from "@/lib/permissions";
 import { appOrigin } from "@/lib/request-url";
 import { getTenantShell, requireTenantId } from "@/lib/tenant";
 
@@ -34,6 +34,56 @@ function isOwnerOfTenant(
     return true;
   }
   return false;
+}
+
+/** Who may change or remove a teammate. Nobody touches themselves or the owner. Only the owner touches an admin. */
+export function canManageMember(
+  actorRole: TenantRole,
+  target: { isSelf: boolean; isOwner: boolean; isAdmin: boolean },
+): boolean {
+  if (target.isSelf || target.isOwner) return false;
+  if (target.isAdmin && actorRole !== "owner") return false;
+  return true;
+}
+
+const DEV_TEAM_MOCKS = [
+  { userId: "mock_noa", name: "נועה לוי", email: "noa.levi@example.com", roleKey: "admin" },
+  { userId: "mock_daniel", name: "דניאל כהן", email: "daniel.cohen@example.com", roleKey: "member" },
+  { userId: "mock_maya", name: "מאיה שחר", email: "maya.shahar@example.com", roleKey: "member" },
+] as const;
+
+const DEV_TEAM_INVITE = { email: "yossi.almog@example.com", roleKey: "member" as const };
+
+function isLocalOrg(clerkOrgId: string): boolean {
+  return clerkOrgId.startsWith("local-") || clerkOrgId === "dev-org";
+}
+
+function devTeamProfile(userId: string): { name: string; email: string } | null {
+  const person = DEV_TEAM_MOCKS.find((item) => item.userId === userId);
+  return person ? { name: person.name, email: person.email } : null;
+}
+
+/** Sample people for the local org, so the team screen can be tried without Clerk. */
+async function ensureDevTeamMocks(tenantId: string): Promise<void> {
+  const existing = await prisma.tenantMemberRole.count({
+    where: { tenantId, clerkUserId: { startsWith: "mock_" } },
+  });
+  if (existing > 0) return;
+  const roles = await loadTenantRoles(tenantId);
+  for (const person of DEV_TEAM_MOCKS) {
+    const role = roles.find((item) => item.key === person.roleKey);
+    if (!role) continue;
+    await prisma.tenantMemberRole.create({
+      data: { tenantId, clerkUserId: person.userId, roleId: role.id },
+    });
+  }
+  const member = roles.find((item) => item.key === "member");
+  if (!member) return;
+  await prisma.teamPendingInvite.upsert({
+    where: { tenantId_email: { tenantId, email: DEV_TEAM_INVITE.email } },
+    create: { tenantId, email: DEV_TEAM_INVITE.email, role: "member", roleId: member.id },
+    update: {},
+  });
 }
 
 export async function resolveTenantRole(
@@ -186,27 +236,52 @@ export async function listTeam(actor: TeamActor): Promise<{
     const row = assignments.find((item) => item.clerkUserId === userId);
     return namedRole(roles, row?.roleId ?? "", fallback);
   };
-  if (tenant.clerkOrgId.startsWith("local-") || tenant.clerkOrgId === "dev-org") {
+  if (isLocalOrg(tenant.clerkOrgId)) {
+    await ensureDevTeamMocks(actor.tenantId);
+    const localAssignments = await prisma.tenantMemberRole.findMany({
+      where: { tenantId: actor.tenantId },
+      select: { clerkUserId: true, roleId: true },
+    });
     const pending = await prisma.teamPendingInvite.findMany({
       where: { tenantId: actor.tenantId },
       orderBy: { createdAt: "desc" },
     });
     const ownerRole = roles.find((role) => role.key === "owner");
     const ownerEmail = tenant.ownerEmail.trim();
+    const mockMembers: TeamMemberRow[] = localAssignments
+      .filter((row) => row.clerkUserId.startsWith("mock_"))
+      .map((row) => {
+        const profile = devTeamProfile(row.clerkUserId);
+        const named = namedRole(roles, row.roleId, "member");
+        const assigned = roles.find((item) => item.id === named.roleId);
+        const access = assigned && roleGrantsTeamAdmin(assigned.permissions) ? "admin" as const : "member" as const;
+        return {
+          id: row.clerkUserId,
+          userId: row.clerkUserId,
+          email: profile?.email ?? null,
+          name: profile?.name ?? row.clerkUserId,
+          role: access,
+          ...named,
+        };
+      })
+      .sort((a, b) => {
+        const ai = DEV_TEAM_MOCKS.findIndex((person) => person.userId === a.userId);
+        const bi = DEV_TEAM_MOCKS.findIndex((person) => person.userId === b.userId);
+        return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+      });
     return {
-      members: ownerEmail || tenant.ownerClerkUserId
-        ? [
-            {
-              id: tenant.ownerClerkUserId || "owner",
-              userId: tenant.ownerClerkUserId || "owner",
-              email: ownerEmail || null,
-              name: ownerEmail || null,
-              role: "owner" as const,
-              roleId: ownerRole?.id ?? "",
-              roleName: ownerRole?.name || "owner",
-            },
-          ]
-        : [],
+      members: [
+        {
+          id: tenant.ownerClerkUserId || "owner",
+          userId: tenant.ownerClerkUserId || "owner",
+          email: ownerEmail || "owner@example.com",
+          name: ownerEmail || null,
+          role: "owner" as const,
+          roleId: ownerRole?.id ?? "",
+          roleName: ownerRole?.name || "owner",
+        },
+        ...mockMembers,
+      ],
       invites: pending
         .filter((p) => isInviteRole(p.role))
         .map((p) => ({
@@ -289,6 +364,16 @@ export type InviteTeamResult = {
   mode: "member" | "invited" | "pending_signin";
 };
 
+async function memberIsTeamAdmin(tenantId: string, clerkUserId: string): Promise<boolean> {
+  const assignment = await prisma.tenantMemberRole.findFirst({
+    where: { tenantId, clerkUserId },
+    select: { role: { select: { key: true, permissions: true } } },
+  });
+  if (!assignment) return false;
+  if (assignment.role.key === "owner") return true;
+  return roleGrantsTeamAdmin(sanitizePermissions(assignment.role.permissions));
+}
+
 async function rememberMemberRole(tenantId: string, clerkUserId: string, roleId: string): Promise<void> {
   await prisma.tenantMemberRole.upsert({
     where: { tenantId_clerkUserId: { tenantId, clerkUserId } },
@@ -312,8 +397,13 @@ export async function inviteTeamMember(
   if (normalizeEmail(tenant.ownerEmail) === email) {
     throw new Error("Cannot invite the tenant owner again");
   }
-  if (tenant.clerkOrgId.startsWith("local-") || tenant.clerkOrgId === "dev-org") {
-    throw new Error("Team invites require a Clerk organization");
+  if (isLocalOrg(tenant.clerkOrgId)) {
+    await prisma.teamPendingInvite.upsert({
+      where: { tenantId_email: { tenantId: actor.tenantId, email } },
+      create: { tenantId: actor.tenantId, email, role: clerkRole, roleId: role.id },
+      update: { role: clerkRole, roleId: role.id },
+    });
+    return { mode: "pending_signin" };
   }
 
   const client = await clerkClient();
@@ -367,6 +457,25 @@ export async function updateMemberRole(
   const roles = await loadTenantRoles(actor.tenantId);
   const role = roles.find((item) => item.id === roleId);
   if (!role || role.key === "owner") throw new Error("Role must be admin or member");
+  if (isLocalOrg(tenant.clerkOrgId)) {
+    if (targetUserId === "owner" || targetUserId === tenant.ownerClerkUserId) {
+      throw new Error("Cannot change the tenant owner role");
+    }
+    if (!canManageMember(actor.role, {
+      isSelf: targetUserId === actor.userId,
+      isOwner: false,
+      isAdmin: await memberIsTeamAdmin(actor.tenantId, targetUserId),
+    })) {
+      throw new Error("Cannot change this member");
+    }
+    const assignment = await prisma.tenantMemberRole.findFirst({
+      where: { tenantId: actor.tenantId, clerkUserId: targetUserId },
+      select: { id: true },
+    });
+    if (!assignment) throw new Error("Member not found");
+    await rememberMemberRole(actor.tenantId, targetUserId, role.id);
+    return;
+  }
 
   const client = await clerkClient();
   const memberships = await client.organizations.getOrganizationMembershipList({
@@ -380,6 +489,10 @@ export async function updateMemberRole(
   if (isOwnerOfTenant(tenant, targetUserId, targetEmail)) {
     throw new Error("Cannot change the tenant owner role");
   }
+  const targetIsAdmin = inviteRoleFromClerk(target.role) === "admin" || await memberIsTeamAdmin(actor.tenantId, targetUserId);
+  if (!canManageMember(actor.role, { isSelf: targetUserId === actor.userId, isOwner: false, isAdmin: targetIsAdmin })) {
+    throw new Error("Cannot change this member");
+  }
 
   const clerkRole: InviteRole = roleGrantsTeamAdmin(role.permissions) ? "admin" : "member";
   await client.organizations.updateOrganizationMembership({
@@ -392,8 +505,26 @@ export async function updateMemberRole(
 
 export async function removeMember(actor: TeamActor, targetUserId: string): Promise<void> {
   const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
-  if (tenant.ownerClerkUserId === targetUserId || targetUserId === actor.userId) {
-    if (tenant.ownerClerkUserId === targetUserId) throw new Error("Cannot remove the tenant owner");
+  if (tenant.ownerClerkUserId === targetUserId || targetUserId === "owner") {
+    throw new Error("Cannot remove the tenant owner");
+  }
+  if (isLocalOrg(tenant.clerkOrgId)) {
+    if (!canManageMember(actor.role, {
+      isSelf: targetUserId === actor.userId,
+      isOwner: false,
+      isAdmin: await memberIsTeamAdmin(actor.tenantId, targetUserId),
+    })) {
+      throw new Error("Cannot remove this member");
+    }
+    const assignment = await prisma.tenantMemberRole.findFirst({
+      where: { tenantId: actor.tenantId, clerkUserId: targetUserId },
+      select: { id: true },
+    });
+    if (!assignment) throw new Error("Member not found");
+    await prisma.tenantMemberRole.deleteMany({
+      where: { tenantId: actor.tenantId, clerkUserId: targetUserId },
+    });
+    return;
   }
 
   const client = await clerkClient();
@@ -408,8 +539,8 @@ export async function removeMember(actor: TeamActor, targetUserId: string): Prom
   if (isOwnerOfTenant(tenant, targetUserId, targetEmail)) {
     throw new Error("Cannot remove the tenant owner");
   }
-  const targetIsAdmin = inviteRoleFromClerk(target.role) === "admin";
-  if (targetIsAdmin && actor.role !== "owner") {
+  const targetIsAdmin = inviteRoleFromClerk(target.role) === "admin" || await memberIsTeamAdmin(actor.tenantId, targetUserId);
+  if (!canManageMember(actor.role, { isSelf: targetUserId === actor.userId, isOwner: false, isAdmin: targetIsAdmin })) {
     throw new Error("Only the tenant owner can remove admins");
   }
 
