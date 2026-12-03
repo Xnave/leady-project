@@ -1,4 +1,7 @@
+import type { GetStepTools } from "inngest";
+import type { CampaignWakeReason } from "@/lib/campaigns/engine";
 import { inngest } from "./client";
+import { cronStep } from "./db-down";
 import { runTurnNow, sendAndSave, type NudgeRequestedEvent } from "@/lib/flow/run-turn";
 import { loadTurnContext } from "@/lib/conversations";
 import { agentRepliesAllowed } from "@/lib/flow/agent-replies";
@@ -140,6 +143,7 @@ export const nudgeIfSilent = inngest.createFunction(
   },
 );
 
+/** Same minute as client-sources-hourly, so both share one Neon wake. */
 export const crmDigest = inngest.createFunction(
   { id: "crm-digest", retries: 2 },
   { cron: "0 * * * *" },
@@ -152,13 +156,15 @@ export const crmDigest = inngest.createFunction(
     const nowIso = await step.run("now", () => new Date().toISOString());
     const now = new Date(nowIso);
     const tenants = await step.run("tenants", () =>
-      prisma.tenant.findMany({
-        where: {
-          digestEnabled: true,
-          NOT: { clerkOrgId: { startsWith: RAPID_DEMO_CLERK_ORG_PREFIX } },
-        },
-        select: { id: true, timezone: true, digestHour: true },
-      }),
+      cronStep(() =>
+        prisma.tenant.findMany({
+          where: {
+            digestEnabled: true,
+            NOT: { clerkOrgId: { startsWith: RAPID_DEMO_CLERK_ORG_PREFIX } },
+          },
+          select: { id: true, timezone: true, digestHour: true },
+        }),
+      ),
     );
     const due = tenants.filter((t) => localDateAndHour(now, t.timezone).hour === t.digestHour);
     if (due.length === 0) return { tenants: 0 };
@@ -168,10 +174,12 @@ export const crmDigest = inngest.createFunction(
       return loadApprovedDigestTemplates();
     });
     for (const t of due) {
-      await step.run(`digest-${t.id}`, async () => {
-        const { runDigestForTenant } = await import("@/lib/crm/digest-send");
-        return runDigestForTenant(t.id, now, new Set(approved));
-      });
+      await step.run(`digest-${t.id}`, () =>
+        cronStep(async () => {
+          const { runDigestForTenant } = await import("@/lib/crm/digest-send");
+          return runDigestForTenant(t.id, now, new Set(approved));
+        }),
+      );
     }
     return { tenants: due.length };
   },
@@ -258,21 +266,35 @@ export const clientSourceSync = inngest.createFunction(
       return finishSourceSync(tenantId, sourceId, counts, mode, complete);
     });
     if (stats.created > 0) {
-      // New clients: invite them now (the runner sends nothing while the owner's switch is off).
-      const { documentInvitesEvent } = await import("@/lib/documents/invite/run");
-      await step.sendEvent("invite-new-clients", documentInvitesEvent(tenantId));
+      const waiting = await step.run("waiting-campaigns", async () => {
+        const { reopenDoneFollowingCampaigns } = await import("@/lib/campaigns/engine");
+        await reopenDoneFollowingCampaigns(tenantId);
+        const { prisma: db } = await import("@/lib/db");
+        return db.campaign.findMany({
+          where: { tenantId, status: "scheduled", waitReason: "waiting_for_clients" },
+          select: { id: true },
+        });
+      });
+      if (waiting.length) {
+        const { campaignRunEvent } = await import("@/lib/campaigns/run-event");
+        const now = new Date();
+        await step.sendEvent(
+          "run-waiting-campaigns",
+          waiting.map((c) => campaignRunEvent(tenantId, c.id, now)),
+        );
+      }
     }
     return stats;
   },
 );
 
-/** Hourly incremental pull of every connected CRM. A full sync stays manual. */
+/** Same minute as crm-digest, so both share one Neon wake. A full sync stays manual. */
 export const clientSourcesHourly = inngest.createFunction(
   { id: "client-sources-hourly", retries: 1 },
   { cron: "0 * * * *" },
   async ({ step }) => {
     const sources = await step.run("sources", () =>
-      prisma.clientSource.findMany({ select: { id: true, tenantId: true } }),
+      cronStep(() => prisma.clientSource.findMany({ select: { id: true, tenantId: true } })),
     );
     if (!sources.length) return { sources: 0 };
     const { syncEvent } = await import("@/lib/client-sources/dispatch");
@@ -284,38 +306,96 @@ export const clientSourcesHourly = inngest.createFunction(
   },
 );
 
+const CAMPAIGN_WAKE_REASONS = new Set(["quiet_hours", "daily_ceiling", "waiting_follow_up", "not_due", "continue"]);
+
+/** Sleep until the next useful pass, then start the run. Sleeping does not call Vercel or Neon. */
+async function scheduleCampaignWake(
+  step: GetStepTools<typeof inngest>,
+  tenantId: string,
+  campaignId: string,
+  reason: string,
+): Promise<string | null> {
+  if (!CAMPAIGN_WAKE_REASONS.has(reason)) return null;
+  const at = await step.run("next-wake", async () => {
+    const { nextCampaignWake } = await import("@/lib/campaigns/engine");
+    return nextCampaignWake(tenantId, campaignId, reason as CampaignWakeReason, new Date());
+  });
+  if (!at) return null;
+  const { campaignWaitEvent } = await import("@/lib/campaigns/run-event");
+  await step.sendEvent("schedule-wait", campaignWaitEvent(tenantId, campaignId, at));
+  return at;
+}
+
 /**
- * Documents auto-invite for one tenant: openers to new source clients,
- * reminders, and advisor tasks. No retries: every send is claimed on the row
- * first, so a retry could not double-send, but an unknown result is better
- * handed to the advisor than re-run.
+ * Sleeps until a quiet-hours, ceiling, or follow-up wait is over, then queues the run.
+ * It does not hold the tenant lock, so other campaigns for that tenant can still run.
  */
-export const documentInvites = inngest.createFunction(
-  { id: "documents-invites", retries: 0, concurrency: [{ key: "event.data.tenantId", limit: 1 }] },
-  { event: "documents/invites.requested" },
+export const campaignWait = inngest.createFunction(
+  { id: "campaign-wait", retries: 1 },
+  { event: "campaigns/wait.requested" },
   async ({ event, step }) => {
-    const { tenantId } = event.data as { tenantId: string };
-    const nowIso = await step.run("now", () => new Date().toISOString());
-    return step.run("invite", async () => {
-      const { runInvitesForTenant } = await import("@/lib/documents/invite/run");
-      return runInvitesForTenant(tenantId, new Date(nowIso));
-    });
+    const { tenantId, campaignId, at } = event.data as { tenantId: string; campaignId: string; at: string };
+    if (!at || Number.isNaN(Date.parse(at))) return { skipped: "bad-at" };
+    await step.sleepUntil("until-next", new Date(at));
+    const { campaignRunEvent } = await import("@/lib/campaigns/run-event");
+    await step.sendEvent("run", campaignRunEvent(tenantId, campaignId, new Date()));
+    return { at };
   },
 );
 
-/** Hourly pass: reminders, advisor tasks, and clients synced outside send hours. */
-export const documentInvitesHourly = inngest.createFunction(
-  { id: "documents-invites-hourly", retries: 1 },
-  { cron: "30 * * * *" },
-  async ({ step }) => {
-    const tenants = await step.run("tenants", async () => {
-      const { tenantsWithAutoInvite } = await import("@/lib/documents/invite/run");
-      return tenantsWithAutoInvite();
+/**
+ * One campaign run. One run per tenant at a time, so the daily ceiling for the
+ * tenant's number is counted against settled numbers. Each chunk is a durable
+ * step; inside it every row is claimed (queued → sending) before the send, so
+ * a retried chunk skips rows it already sent.
+ */
+export const campaignRun = inngest.createFunction(
+  {
+    id: "campaign-run",
+    retries: 2,
+    concurrency: [{ key: "event.data.tenantId", limit: 1 }],
+  },
+  { event: "campaigns/run.requested" },
+  async ({ event, step }) => {
+    const { tenantId, campaignId } = event.data as { tenantId: string; campaignId: string };
+    const prep = await step.run("prepare", async () => {
+      const { prepareCampaignRun } = await import("@/lib/campaigns/engine");
+      return prepareCampaignRun(tenantId, campaignId);
     });
-    if (!tenants.length) return { tenants: 0 };
-    const { documentInvitesEvent } = await import("@/lib/documents/invite/run");
-    await step.sendEvent("invite-tenants", tenants.map((t) => documentInvitesEvent(t)));
-    return { tenants: tenants.length };
+    if (!prep.go) {
+      const wakeAt = await scheduleCampaignWake(step, tenantId, campaignId, prep.reason);
+      return { skipped: prep.reason, wakeAt };
+    }
+    const started = await step.run("started", () => Date.now());
+    const { CHUNK_SIZE, runStepCeiling, summarizeRunTiming } = await import("@/lib/campaigns/rules");
+    const steps = runStepCeiling(prep.budget);
+    let left = prep.budget;
+    let sent = 0;
+    const timings: { elapsedMs: number; processMs: number; rows: number }[] = [];
+    for (let i = 0; left > 0 && i < steps; i++) {
+      const chunk = await step.run(`chunk-${i}`, async () => {
+        const { sendCampaignChunk } = await import("@/lib/campaigns/engine");
+        return sendCampaignChunk(tenantId, campaignId, Math.min(CHUNK_SIZE, left));
+      });
+      sent += chunk.sent;
+      timings.push({ elapsedMs: chunk.elapsedMs, processMs: chunk.processMs, rows: chunk.rows });
+      left -= chunk.attempted + chunk.skipped;
+      if ((chunk.queuedLeft === 0 && chunk.followUpsLeft === 0) || chunk.attempted + chunk.skipped === 0) break;
+    }
+    const status = await step.run("finish", async () => {
+      const { finishCampaignRun } = await import("@/lib/campaigns/engine");
+      return finishCampaignRun(tenantId, campaignId);
+    });
+    await step.run("record-duration", async () => {
+      const { prisma } = await import("@/lib/db");
+      await prisma.campaign.updateMany({
+        where: { id: campaignId, tenantId },
+        data: summarizeRunTiming(Date.now() - started, timings),
+      });
+    });
+    const wakeReason = status === "scheduled" ? "waiting_follow_up" : status === "sending" ? "continue" : "";
+    const wakeAt = wakeReason ? await scheduleCampaignWake(step, tenantId, campaignId, wakeReason) : null;
+    return { sent, status, wakeAt };
   },
 );
 
@@ -330,6 +410,13 @@ export const documentInvitesHourly = inngest.createFunction(
 //     }),
 // );
 
-export const inngestFunctions = [runAgentTurn, nudgeIfSilent, crmDigest, ownerAlert, clientSourceSync, clientSourcesHourly, documentInvites, documentInvitesHourly
+/** Crons register on production. A second environment opts in only with INNGEST_CRONS=1. */
+function cronsEnabled(): boolean {
+  return process.env.VERCEL_ENV === "production" || process.env.INNGEST_CRONS === "1";
+}
+
+const cronFunctions = cronsEnabled() ? [crmDigest, clientSourcesHourly] : [];
+
+export const inngestFunctions = [runAgentTurn, nudgeIfSilent, ownerAlert, clientSourceSync, campaignRun, campaignWait, ...cronFunctions
     // , purgeRapidDemos
 ];
