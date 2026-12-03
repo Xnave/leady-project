@@ -11,7 +11,11 @@ export function ChannelBadge({
   if (!channel) return <span className="muted">{ui.common.empty}</span>;
 
   const label =
-    channel.provider === "instagram" ? ui.common.instagram : ui.common.whatsapp;
+    channel.provider === "instagram"
+      ? ui.common.instagram
+      : channel.provider === "facebook"
+        ? ui.common.facebook
+        : ui.common.whatsapp;
   const number = channel.providerAccountId.trim();
 
   return (

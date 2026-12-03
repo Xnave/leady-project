@@ -29,7 +29,7 @@ export default async function LeadsPage({
   const page = Math.max(1, Number(sp.page) || 1);
   const stage = isPipelineStage(sp.stage) ? sp.stage : undefined;
   const reason = isFollowUpReason(sp.reason) ? sp.reason : undefined;
-  const channel = sp.ch === "whatsapp" || sp.ch === "instagram" ? sp.ch : undefined;
+  const channel = sp.ch === "whatsapp" || sp.ch === "instagram" || sp.ch === "facebook" ? sp.ch : undefined;
   const q = sp.q?.trim() ?? "";
   const showDemo = sp.demo === "1";
 

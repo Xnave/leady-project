@@ -18,7 +18,7 @@ export default async function InboxPage({
   const lang = await getUiLang();
   const ui = uiCopy(lang);
   const tab = sp.tab === "unread" ? "unread" : "all";
-  const channel = sp.ch === "whatsapp" || sp.ch === "instagram" ? sp.ch : null;
+  const channel = sp.ch === "whatsapp" || sp.ch === "instagram" || sp.ch === "facebook" ? sp.ch : null;
 
   const wonLabel = await loadWonLabel(tenantId, ui);
 

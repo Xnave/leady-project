@@ -9,9 +9,10 @@ import { stageLabel } from "./StageMenu";
 
 type Option = { key: string; label: string; n: number; pressed: boolean; mark: "stage" | "reason"; value: string };
 
-const CHANNELS: { id: "whatsapp" | "instagram"; icon: IconName; labelKey: "whatsapp" | "instagram" }[] = [
+const CHANNELS: { id: "whatsapp" | "instagram" | "facebook"; icon: IconName; labelKey: "whatsapp" | "instagram" | "facebook" }[] = [
   { id: "whatsapp", icon: "whatsapp", labelKey: "whatsapp" },
   { id: "instagram", icon: "instagram", labelKey: "instagram" },
+  { id: "facebook", icon: "messenger", labelKey: "facebook" },
 ];
 
 /**

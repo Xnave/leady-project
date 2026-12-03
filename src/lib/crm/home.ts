@@ -54,7 +54,7 @@ export type HomeRecent = {
 };
 
 export type HomeChannelStatus = {
-  provider: "whatsapp" | "instagram";
+  provider: "whatsapp" | "instagram" | "facebook";
   connected: boolean;
 };
 
@@ -334,9 +334,11 @@ export async function loadHomeData(o: {
 
   const waLive = channelRows.some((ch) => ch.provider === "whatsapp" && isLiveChannel(ch));
   const igLive = channelRows.some((ch) => ch.provider === "instagram" && isLiveChannel(ch));
+  const fbLive = channelRows.some((ch) => ch.provider === "facebook" && isLiveChannel(ch));
   const channels: HomeChannelStatus[] = [
     { provider: "whatsapp", connected: waLive },
     { provider: "instagram", connected: igLive },
+    { provider: "facebook", connected: fbLive },
   ];
 
   const persona = normalizePersona(agentRow?.persona);
@@ -344,7 +346,7 @@ export async function loadHomeData(o: {
     ? {
         name: persona.agentName.trim() || agentRow.name?.trim() || "",
         repliesEnabled: tenantRow?.agentRepliesEnabled !== false,
-        channelsLive: waLive || igLive,
+        channelsLive: waLive || igLive || fbLive,
         channels,
         persona: {
           styleLabel: personaStyleLabel(persona.presetId, o.ui),

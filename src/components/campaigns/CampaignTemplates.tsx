@@ -13,6 +13,7 @@ import {
 } from "@/lib/campaigns/templates";
 import type { TemplateRow } from "@/lib/campaigns/store";
 import { WhatsAppPaymentDot } from "@/components/channels/WhatsAppPaymentNote";
+import { WhatsAppPaymentTips } from "@/components/channels/WhatsAppPaymentTips";
 import type { WhatsAppPaymentSnapshot } from "@/lib/channels/whatsapp-payment";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 
@@ -446,16 +447,13 @@ export function CampaignTemplates({
                 <strong>{copy.confirmTitle}</strong>
                 <p className="muted">{copy.confirmBody}</p>
                 {payment?.status === "active" ? null : (
-                  <>
-                    <p className="muted">{copy.confirmPayment}</p>
-                    <p className="muted">
-                      {copy.confirmPaymentLink}{" "}
-                      <a href="https://business.facebook.com/latest/billing_hub/payment_methods/" target="_blank" rel="noopener noreferrer">
-                        https://business.facebook.com/latest/billing_hub/payment_methods/
-                      </a>
-                    </p>
-                    <p className="muted">{copy.confirmPaymentAccount}</p>
-                  </>
+                  <WhatsAppPaymentTips
+                    copy={{
+                      confirmPayment: copy.confirmPayment,
+                      confirmPaymentLink: copy.confirmPaymentLink,
+                      confirmPaymentAccount: copy.confirmPaymentAccount,
+                    }}
+                  />
                 )}
                 <div className="field-form-actions">
                   <button type="button" className="btn" disabled={submitting} aria-busy={submitting} onClick={() => void submit()}>

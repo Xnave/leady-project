@@ -100,6 +100,12 @@ const PATHS = {
       <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
     </>
   ),
+  messenger: (
+    <>
+      <path d="M12 3a8.5 8.5 0 0 0-8.5 8.5c0 4.3 3.4 7.9 7.8 8.4.3 0 .5-.2.6-.4l.6-1.4c.1-.2 0-.4-.2-.5A6.6 6.6 0 0 1 12 5a7 7 0 1 1 0 14" />
+      <path d="m7.5 13.2 2.8-3 2 1.8 3.2-1.8-2.8 3-2-1.8z" />
+    </>
+  ),
 } as const;
 
 export type IconName = keyof typeof PATHS;

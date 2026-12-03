@@ -838,7 +838,8 @@ model CampaignAllowPhone {
   @@index([tenantId])
 }
 
-/// People who must not get campaign messages from this tenant (opt-out, manual).
+/// People this tenant must not message. Campaign sends skip them, and the agent does not reply.
+/// reason: opt_out (the person stopped) | manual (an owner added the number).
 model Suppression {
   id        String   @id @default(cuid())
   tenantId  String

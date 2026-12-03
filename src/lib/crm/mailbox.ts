@@ -51,7 +51,7 @@ export async function loadMailbox(o: {
   leadId?: string | null;
   tab?: "all" | "unread";
   q?: string;
-  channel?: "whatsapp" | "instagram" | null;
+  channel?: "whatsapp" | "instagram" | "facebook" | null;
   take?: number;
 }): Promise<MailboxData> {
   const take = o.take ?? 60;

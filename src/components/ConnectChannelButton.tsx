@@ -7,11 +7,13 @@ export function ConnectChannelButton({
   label,
   disabled,
   errorLabel,
+  primary = false,
 }: {
-  provider: "whatsapp" | "instagram";
+  provider: "whatsapp" | "instagram" | "facebook";
   label: string;
   disabled?: boolean;
   errorLabel: string;
+  primary?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -40,7 +42,7 @@ export function ConnectChannelButton({
     <div className="stack">
       <button
         type="button"
-        className="btn-secondary"
+        className={primary ? "btn" : "btn-secondary"}
         onClick={() => void onClick()}
         disabled={disabled || busy}
       >

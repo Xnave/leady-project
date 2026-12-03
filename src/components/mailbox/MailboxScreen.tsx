@@ -321,7 +321,7 @@ export function MailboxScreen({
                   className={`mailbox-thread-item${selected?.id === t.id ? " is-selected" : ""}${showUnread ? " is-unread" : ""}`}
                 >
                   <button type="button" className="mailbox-thread" onClick={() => selectLead(t.id)}>
-                    <span className={`mailbox-av tone-${t.channel === "whatsapp" ? "wa" : "ig"}`} aria-hidden="true">
+                    <span className={`mailbox-av tone-${t.channel === "whatsapp" ? "wa" : t.channel === "facebook" ? "fb" : "ig"}`} aria-hidden="true">
                       {initials(t.name)}
                     </span>
                     <span className="mailbox-thread-copy">

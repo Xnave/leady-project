@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
 import { tenantRoleOr403 } from "@/lib/tenant-role";
 import { ensureZernioProfile } from "@/lib/channels/zernio-connect";
-import { zernioConfigured, zernioConnectUrl } from "@/lib/zernio";
+import { zernioConfigured, zernioConnectUrl, type ZernioPlatform } from "@/lib/zernio";
 import { appOrigin } from "@/lib/request-url";
 
-type Platform = "whatsapp" | "instagram";
-
-function parsePlatform(value: unknown): Platform {
-  return value === "instagram" ? "instagram" : "whatsapp";
+function parsePlatform(value: unknown): ZernioPlatform {
+  if (value === "instagram" || value === "facebook") return value;
+  return "whatsapp";
 }
 
 export async function POST(req: Request) {
@@ -17,7 +16,7 @@ export async function POST(req: Request) {
   if (!zernioConfigured()) {
     return NextResponse.json({ error: "Zernio is not configured" }, { status: 400 });
   }
-  let provider: Platform = "whatsapp";
+  let provider: ZernioPlatform = "whatsapp";
   try {
     const body = (await req.json().catch(() => ({}))) as { provider?: string };
     provider = parsePlatform(body.provider);

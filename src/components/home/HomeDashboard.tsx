@@ -625,8 +625,8 @@ function RecentPanel({
 
 function AgentCard({ data, ui }: { data: HomeData; ui: UiCopy }) {
   const agent = data.agent!;
-  const channelLabel = (p: "whatsapp" | "instagram") =>
-    p === "whatsapp" ? ui.common.whatsapp : ui.common.instagram;
+  const channelLabel = (p: "whatsapp" | "instagram" | "facebook") =>
+    p === "whatsapp" ? ui.common.whatsapp : p === "facebook" ? ui.common.facebook : ui.common.instagram;
   const connected = agent.channels.filter((c) => c.connected);
   const missing = agent.channels.filter((c) => !c.connected);
 
@@ -691,14 +691,13 @@ function AgentCard({ data, ui }: { data: HomeData; ui: UiCopy }) {
                 href="/channels"
                 className="agent-connect"
               >
-                {c.provider === "whatsapp" ? ui.home.agentConnectWhatsApp : ui.home.agentConnectInstagram}
+                {c.provider === "whatsapp"
+                  ? ui.home.agentConnectWhatsApp
+                  : c.provider === "facebook"
+                    ? ui.home.agentConnectMessenger
+                    : ui.home.agentConnectInstagram}
               </Link>
             ))}
-            {!agent.channelsLive ? (
-              <Link href="/channels" className="agent-connect muted">
-                {ui.home.agentConnectMessenger}
-              </Link>
-            ) : null}
           </div>
         ) : null}
       </div>
