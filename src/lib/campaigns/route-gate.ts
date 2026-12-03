@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { tenantRoleOr403, type TenantAccess } from "@/lib/tenant-role";
+import { tenantPermissionOr403, type TenantAccess } from "@/lib/tenant-role";
 import { campaignsEnabled } from "./store";
 
 /** Campaign routes: owner/admin of a tenant with the add-on on. */
 export async function campaignAccessOr403(): Promise<TenantAccess | NextResponse> {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("campaigns.send");
   if (access instanceof Response) return access;
   if (!(await campaignsEnabled(access.tenantId))) return NextResponse.json({ error: "not_enabled" }, { status: 403 });
   return access;

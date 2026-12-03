@@ -1,13 +1,19 @@
+"use client";
+
 import Link from "next/link";
+import { useState } from "react";
 import { CapturedFieldsBlock } from "@/components/CapturedFieldsBlock";
 import { ChannelBadge } from "@/components/ChannelBadge";
-import {
-  convoStatusLabel,
-  intentLabel,
-  stageLabel,
-} from "@/lib/ui/labels";
+import { InstagramContactLink, PhoneContactLink, WhatsAppContactLink } from "@/components/ContactActionIcons";
+import { Icon } from "@/components/crm/Icon";
+import { stageLabel as pipelineStageLabel } from "@/components/crm/StageMenu";
+import { convoStatusLabel, intentLabel } from "@/lib/ui/labels";
+import { isPipelineStage } from "@/lib/crm/types";
 import { normalizeLeadStatus, type UiCopy, type UiLang } from "@/lib/ui";
 import type { LeadFields, LeadSchema } from "@/lib/flow/types";
+import type { LeadViewDTO } from "@/lib/crm/view";
+
+type Note = LeadViewDTO["notes"][number];
 
 type Props = {
   lang: UiLang;
@@ -19,6 +25,7 @@ type Props = {
   intent?: string;
   status?: string;
   stage?: string;
+  wonLabel?: string;
   convoStatus?: string;
   isDemo?: boolean;
   channel: { provider: string; providerAccountId: string } | null | undefined;
@@ -31,6 +38,10 @@ type Props = {
   schema?: LeadSchema;
   fields?: LeadFields;
   conversationId?: string;
+  telHref?: string;
+  notes?: Note[];
+  onDeleteNote?: (id: string) => void;
+  onUpdateNote?: (id: string, body: string) => void;
 };
 
 export function LeadProfilePanel({
@@ -43,6 +54,7 @@ export function LeadProfilePanel({
   intent,
   status,
   stage,
+  wonLabel = "",
   convoStatus,
   isDemo,
   channel,
@@ -54,6 +66,10 @@ export function LeadProfilePanel({
   schema,
   fields,
   conversationId,
+  telHref,
+  notes,
+  onDeleteNote,
+  onUpdateNote,
 }: Props) {
   const statusId = status ? normalizeLeadStatus(status) : undefined;
   const leadHref = conversationId
@@ -72,8 +88,10 @@ export function LeadProfilePanel({
         {statusId ? (
           <span className="badge">{ui.status[statusId]}</span>
         ) : null}
-        {stage ? (
-          <span className="badge badge-warn">{stageLabel(ui, stage)}</span>
+        {stage && isPipelineStage(stage) ? (
+          <span className="badge badge-warn">
+            {wonLabel ? pipelineStageLabel(ui, wonLabel, stage) : ui.crm.stages[stage]}
+          </span>
         ) : null}
         {convoStatus ? (
           <span className="muted">{convoStatusLabel(ui, convoStatus)}</span>
@@ -83,7 +101,11 @@ export function LeadProfilePanel({
         {phone ? (
           <>
             <dt>{ui.common.phone}</dt>
-            <dd>
+            <dd className="lead-profile-phone">
+              <span className="lead-profile-phone-links">
+                {whatsappUrl ? <WhatsAppContactLink href={whatsappUrl} label={ui.common.whatsapp} /> : null}
+                {telHref ? <PhoneContactLink href={telHref} label={ui.common.phone} /> : null}
+              </span>
               <span dir="ltr" className="ltr-isolate">
                 {phone}
               </span>
@@ -100,25 +122,20 @@ export function LeadProfilePanel({
             </dd>
           </>
         ) : null}
-        {channel?.provider === "whatsapp" && whatsappUrl ? (
-          <>
-            <dt>{ui.common.whatsapp}</dt>
-            <dd>
-              <a href={whatsappUrl} target="_blank" rel="noopener noreferrer">
-                <span dir="ltr" className="ltr-isolate">
-                  {phone || ui.common.whatsapp}
-                </span>
-              </a>
-            </dd>
-          </>
-        ) : null}
-        {channel?.provider === "instagram" && instagramUrl ? (
+        {channel?.provider === "instagram" && (instagramHandle || instagramUrl) ? (
           <>
             <dt>{ui.common.instagramProfile}</dt>
-            <dd>
-              <a href={instagramUrl} target="_blank" rel="noopener noreferrer">
-                {instagramHandle ? `@${instagramHandle}` : ui.common.instagramProfile}
-              </a>
+            <dd className="lead-profile-phone">
+              {instagramUrl ? (
+                <InstagramContactLink href={instagramUrl} label={ui.common.instagramProfile} />
+              ) : null}
+              {instagramHandle ? (
+                <span dir="ltr" className="ltr-isolate">
+                  @{instagramHandle}
+                </span>
+              ) : instagramUrl ? null : (
+                <span>{ui.common.instagramProfile}</span>
+              )}
             </dd>
           </>
         ) : null}
@@ -129,6 +146,22 @@ export function LeadProfilePanel({
           </>
         ) : null}
       </dl>
+      {notes?.length ? (
+        <div className="lead-profile-notes">
+          <h3>{ui.crm.notes}</h3>
+          <ul>
+            {notes.map((n) => (
+              <LeadProfileNote
+                key={n.id}
+                note={n}
+                ui={ui}
+                onDelete={onDeleteNote}
+                onUpdate={onUpdateNote}
+              />
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {schema && fields ? (
         <CapturedFieldsBlock
           ui={ui}
@@ -151,5 +184,70 @@ export function LeadProfilePanel({
         ) : null}
       </div>
     </div>
+  );
+}
+
+function LeadProfileNote({
+  note,
+  ui,
+  onDelete,
+  onUpdate,
+}: {
+  note: Note;
+  ui: UiCopy;
+  onDelete?: (id: string) => void;
+  onUpdate?: (id: string, body: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(note.body);
+  if (!editing && draft !== note.body) setDraft(note.body);
+
+  const save = () => {
+    const body = draft.trim();
+    if (!body || body === note.body) {
+      setEditing(false);
+      return;
+    }
+    onUpdate?.(note.id, body);
+    setEditing(false);
+  };
+
+  const controls =
+    note.id.startsWith("tmp-") || editing ? null : (
+      <span className="lead-profile-note-actions">
+        {onUpdate ? (
+          <button type="button" className="crm-ibtn" onClick={() => setEditing(true)} aria-label={ui.crm.saveNote}>
+            <Icon name="note" small />
+          </button>
+        ) : null}
+        {onDelete ? (
+          <button type="button" className="crm-ibtn" onClick={() => onDelete(note.id)} aria-label={ui.crm.deleteNote}>
+            <Icon name="x" small />
+          </button>
+        ) : null}
+      </span>
+    );
+
+  return (
+    <li className={note.pinned ? "pinned" : undefined}>
+      {editing ? (
+        <div className="lead-profile-note-row is-edit">
+          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={3} />
+          <span className="lead-profile-note-actions lead-profile-note-actions-stack">
+            <button type="button" className="crm-btn-quiet" onClick={save}>
+              {ui.crm.saveNote}
+            </button>
+            <button type="button" className="crm-btn-quiet" onClick={() => setEditing(false)}>
+              {ui.common.back}
+            </button>
+          </span>
+        </div>
+      ) : (
+        <div className="lead-profile-note-row">
+          {controls}
+          <p dir="auto">{note.body}</p>
+        </div>
+      )}
+    </li>
   );
 }

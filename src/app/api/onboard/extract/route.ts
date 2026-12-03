@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { extractOnboardDetails } from "@/lib/flow/onboard-extract";
 import { llmConfigured } from "@/lib/flow/model";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 
 export async function POST(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("setup");
   if (access instanceof Response) return access;
   const body = (await req.json().catch(() => ({}))) as { text?: string };
   const text = String(body.text ?? "").trim();

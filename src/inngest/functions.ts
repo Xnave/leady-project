@@ -5,6 +5,7 @@ import { cronStep } from "./db-down";
 import { runTurnNow, sendAndSave, type NudgeRequestedEvent } from "@/lib/flow/run-turn";
 import { loadTurnContext } from "@/lib/conversations";
 import { agentRepliesAllowed } from "@/lib/flow/agent-replies";
+import { isReplyPaused } from "@/lib/channels/reply-pause";
 import { draftNudgeReply } from "@/lib/flow/llm";
 import { leadRepliedSinceAnchor } from "@/lib/flow/helpers";
 import { prisma } from "@/lib/db";
@@ -125,6 +126,9 @@ export const nudgeIfSilent = inngest.createFunction(
       }
       const ctx = await loadTurnContext(data.tenantId, data.conversationId);
       if (!agentRepliesAllowed(ctx)) return { skipped: "agent_replies_disabled" };
+      if (await isReplyPaused(data.tenantId, convo.lead.externalUserId)) {
+        return { skipped: "reply_paused" };
+      }
       const stage = flow.stages[data.expectedStage];
       if (!stage) return { skipped: "missing-stage" };
       if (

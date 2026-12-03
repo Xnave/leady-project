@@ -5,11 +5,11 @@ import { syncTalkCapability } from "@/lib/documents/enable";
 import { parseDocumentConfig, publicDocumentConfig } from "@/lib/flow/document-config";
 import { FlowConfigError } from "@/lib/flow/types";
 import { prisma } from "@/lib/db";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 import type { FlowDefinition, TalkStage } from "@/lib/flow/types";
 
 export async function GET() {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("documents.request");
   if (access instanceof Response) return access;
   const { tenantId } = access;
   const [config, agent] = await Promise.all([
@@ -27,7 +27,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("documents.request");
   if (access instanceof Response) return access;
   const { tenantId } = access;
   const body = (await req.json().catch(() => null)) as {

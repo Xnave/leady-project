@@ -11,7 +11,7 @@ import {
   REQUEST_APPROVAL_TASK,
   type RequestDecision,
 } from "@/lib/requests";
-import { requireTenantId } from "@/lib/tenant";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 import { prisma } from "@/lib/db";
 
 function parseDecision(form: FormData): RequestDecision {
@@ -34,8 +34,10 @@ async function handle(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const access = await tenantPermissionOr403("crm.decide");
+  if (access instanceof Response) return access;
   const { id } = await params;
-  const tenantId = await requireTenantId();
+  const tenantId = access.tenantId;
   const form = await req.formData();
   const decision = parseDecision(form);
   const note = String(form.get("note") ?? "").trim();

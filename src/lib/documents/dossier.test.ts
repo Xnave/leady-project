@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { copyFor } from "@/lib/copy";
 import { chat as he } from "@/lib/copy/he";
-import { acceptsIdBack, blankFormAlreadyUploaded, blankFormDue, checklistFile, customerRejection, documentAskText, documentFileAsk, documentsReplyLang, escalateAnswer, groupChecklistRows, idBackOutcome, idBatchNeedsAppendix, pendingFiles, payslipFieldLabel, readIdBack, refreshDossier, rejectionDetail, releaseHeldSlot, reopenNamedSlot, selectIngestMessages, type ChecklistPiece } from "./dossier";
+import { acceptsIdBack, advisorRequestLabels, blankFormAlreadyUploaded, blankFormDue, checklistFile, customerRejection, documentAskText, documentFileAsk, documentsReplyLang, escalateAnswer, groupChecklistRows, idBackOutcome, idBatchNeedsAppendix, pendingFiles, payslipFieldLabel, readIdBack, refreshDossier, rejectionDetail, releaseHeldSlot, reopenNamedSlot, selectIngestMessages, type ChecklistPiece } from "./dossier";
 import { applyCustomerAnswers, blankBorrower, borrowerFileWho, factsFromClient, nextQuestion } from "./facts";
 import { checklistSlots, MORTGAGE_RULES } from "./mortgage-rules";
 import { commitSlot, freshDossier } from "./validate";
@@ -180,6 +180,28 @@ describe("rejectionDetail", () => {
     expect(documentFileAsk(state, MORTGAGE_RULES, "he", copyFor("he").chat, now)).toBe(
       "התלושים של אוגוסט וספטמבר כבר אצלנו. נצטרך רק את תלוש אוקטובר.",
     );
+    expect(advisorRequestLabels(state, MORTGAGE_RULES, ["payslip"], "he", now)).toEqual([
+      "התלושים של אוגוסט וספטמבר כבר אצלנו. נצטרך רק את תלוש אוקטובר.",
+    ]);
+  });
+
+  it("names the months a document request asks for", () => {
+    let profile = factsFromClient({});
+    profile = applyCustomerAnswers(profile, "לא").profile;
+    profile = applyCustomerAnswers(profile, "שכיר").profile;
+    profile = applyCustomerAnswers(profile, "כן").profile;
+    profile = { ...profile, loans: "none" };
+    const now = new Date("2026-11-09T12:00:00.000Z");
+    const state = freshDossier({
+      smartClientId: "c",
+      profile,
+      slots: checklistSlots(profile, MORTGAGE_RULES),
+    });
+    const labels = advisorRequestLabels(state, MORTGAGE_RULES, ["payslip", "bank_statement"], "he", now);
+    expect(labels[0]).toBe("תלושי שכר של אוגוסט, ספטמבר ואוקטובר");
+    expect(labels[1]?.startsWith("תדפיס עו״ש של ")).toBe(true);
+    expect(labels[1]).not.toBe("תדפיס עו״ש");
+    expect(advisorRequestLabels(state, MORTGAGE_RULES, ["tax_assessment"], "he", now)[0]).toMatch(/^שומת מס \d{4}$/);
   });
 
   it("drops the open photo and keeps an older saved letter", () => {

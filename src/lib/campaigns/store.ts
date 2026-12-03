@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { formatPhoneDisplay } from "@/lib/leads";
+import { noteChannelTemplateAttempt, whatsAppPaymentSignal } from "@/lib/channels/whatsapp-payment";
 import { createWhatsAppTemplate, listWhatsAppTemplates, zernioConfigured } from "@/lib/zernio";
 import {
   CAMPAIGN_TERMS_VERSION,
@@ -40,9 +41,11 @@ export async function saveAdminSettings(tenantId: string, patch: AdminSettingsPa
 }
 
 export async function acceptCampaignTerms(tenantId: string, actor: string, now = new Date()): Promise<void> {
-  await prisma.tenantCampaignSettings.update({
+  const data = { termsVersion: CAMPAIGN_TERMS_VERSION, termsAcceptedAt: now, termsAcceptedBy: actor };
+  await prisma.tenantCampaignSettings.upsert({
     where: { tenantId },
-    data: { termsVersion: CAMPAIGN_TERMS_VERSION, termsAcceptedAt: now, termsAcceptedBy: actor },
+    create: { tenantId, ...data },
+    update: data,
   });
 }
 
@@ -205,9 +208,10 @@ export async function submitTemplate(opts: {
   actor: string;
   draft: TemplateDraft;
   now?: Date;
+  /** Document-request templates must keep {{2}} as the document list. */
+  requireDocumentList?: boolean;
 }): Promise<SubmitResult> {
   const settings = await loadCampaignSettings(opts.tenantId);
-  if (!settings.enabled) return { ok: false, error: "not_enabled" };
   if (!termsAccepted(settings)) return { ok: false, error: "terms_required" };
   const account = await tenantWhatsAppAccount(opts.tenantId);
   if (!account) return { ok: false, error: "no_whatsapp" };
@@ -219,7 +223,7 @@ export async function submitTemplate(opts: {
     businessName: tenant.name,
     businessPhone: footerPhone(account),
   });
-  const issues = validateTemplate(opts.draft, composed);
+  const issues = validateTemplate(opts.draft, composed, { requireDocumentList: opts.requireDocumentList });
   if (issues.length > 0) return { ok: false, error: "invalid", issues };
 
   const now = opts.now ?? new Date();
@@ -246,6 +250,7 @@ export async function submitTemplate(opts: {
   let status: string = "FAILED";
   let statusReason = "";
   let providerId = "";
+  let submitError: unknown = null;
   try {
     const res = await createWhatsAppTemplate(
       templateCreateBody({ accountId: account.accountId, name, draft: opts.draft, composed }),
@@ -258,12 +263,103 @@ export async function submitTemplate(opts: {
       statusReason = "Meta did not return a template id.";
     }
   } catch (err) {
+    submitError = err;
     statusReason = (err instanceof Error ? err.message : String(err)).slice(0, 500);
   }
+  await recordTemplateMetaAttempt(account.accountId, opts.draft.title, submitError, statusReason, Boolean(providerId) && status !== "FAILED");
   const saved = await prisma.whatsAppTemplate.update({
     where: { id: created.id },
     data: { status, statusReason, providerId },
   });
   if (status === "FAILED" || !providerId) return { ok: false, error: "submit_failed", template: toRow(saved) };
   return { ok: true, template: toRow(saved) };
+}
+
+/**
+ * Sends a template that never reached Meta again, on the same row.
+ * Only `FAILED` rows can be retried; an approved template is left as it is.
+ */
+export async function retryFailedTemplate(opts: {
+  tenantId: string;
+  templateId: string;
+}): Promise<SubmitResult | { ok: false; error: "not_found" | "not_failed" }> {
+  const row = await prisma.whatsAppTemplate.findFirst({
+    where: { id: opts.templateId, tenantId: opts.tenantId },
+  });
+  if (!row) return { ok: false, error: "not_found" };
+  if (row.status !== "FAILED") return { ok: false, error: "not_failed" };
+
+  const settings = await loadCampaignSettings(opts.tenantId);
+  if (!termsAccepted(settings)) return { ok: false, error: "terms_required" };
+  const account = await tenantWhatsAppAccount(opts.tenantId);
+  if (!account) return { ok: false, error: "no_whatsapp" };
+  if (!zernioConfigured()) return { ok: false, error: "provider_unavailable" };
+
+  const draft: TemplateDraft = {
+    title: row.title,
+    category: "MARKETING",
+    language: row.language === "en" ? "en" : "he",
+    body: row.body,
+    examples: stringArray(row.examples),
+  };
+  const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: opts.tenantId }, select: { name: true } });
+  const composed = composeTemplate(draft, {
+    adPrefixEnabled: settings.adPrefixEnabled,
+    businessName: tenant.name,
+    businessPhone: footerPhone(account),
+  });
+  const issues = validateTemplate(draft, composed);
+  if (issues.length > 0) return { ok: false, error: "invalid", issues };
+
+  let status: string = "FAILED";
+  let statusReason = "";
+  let providerId = "";
+  let submitError: unknown = null;
+  try {
+    const res = await createWhatsAppTemplate(
+      templateCreateBody({ accountId: account.accountId, name: row.name, draft, composed }),
+    );
+    providerId = res?.id?.trim() ?? "";
+    if (providerId) {
+      status = normalizeTemplateStatus(res?.status ?? "PENDING");
+      statusReason = res?.rejectedReason && res.rejectedReason !== "NONE" ? res.rejectedReason : "";
+    } else {
+      statusReason = "Meta did not return a template id.";
+    }
+  } catch (err) {
+    submitError = err;
+    statusReason = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+  }
+  await recordTemplateMetaAttempt(account.accountId, row.title, submitError, statusReason, Boolean(providerId) && status !== "FAILED");
+  const saved = await prisma.whatsAppTemplate.update({
+    where: { id: row.id },
+    data: { status, statusReason, providerId, text: composed.text, footer: composed.footer, buttons: composed.buttons },
+  });
+  if (status === "FAILED" || !providerId) return { ok: false, error: "submit_failed", template: toRow(saved) };
+  return { ok: true, template: toRow(saved) };
+}
+
+/** Stamps the channel with this Meta submit. A template that does not reach Meta is a missing payment method, unless the charge itself failed. */
+async function recordTemplateMetaAttempt(accountId: string, title: string, err: unknown, reason: string, accepted: boolean): Promise<void> {
+  const signal = err ? whatsAppPaymentSignal(err) : null;
+  const raw = (signal?.detail || reason).replace(/^Zernio \d+:\s*/, "").trim();
+  const detail = raw ? `${title}: ${raw}` : title;
+  const status = signal?.status ?? (accepted ? undefined : "missing");
+  await noteChannelTemplateAttempt(accountId, detail, status).catch(() => undefined);
+}
+
+/** Removes a template that never reached Meta. A template a campaign uses stays. */
+export async function deleteFailedTemplate(
+  tenantId: string,
+  templateId: string,
+): Promise<{ ok: true } | { ok: false; error: "not_found" | "not_failed" | "in_use" }> {
+  const row = await prisma.whatsAppTemplate.findFirst({
+    where: { id: templateId, tenantId },
+    select: { id: true, status: true, _count: { select: { campaigns: true } } },
+  });
+  if (!row) return { ok: false, error: "not_found" };
+  if (row.status !== "FAILED") return { ok: false, error: "not_failed" };
+  if (row._count.campaigns > 0) return { ok: false, error: "in_use" };
+  await prisma.whatsAppTemplate.delete({ where: { id: row.id } });
+  return { ok: true };
 }

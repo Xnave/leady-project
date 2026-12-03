@@ -1,17 +1,25 @@
 import { EnsureActiveOrg } from "@/components/EnsureActiveOrg";
+import { RolePreviewBar } from "@/components/RolePreviewBar";
 import { SidebarNav } from "@/components/SidebarNav";
-import { absTime } from "@/components/crm/format";
-import { campaignsEnabled } from "@/lib/campaigns/store";
+import { TopBar } from "@/components/shell/TopBar";
 import { adminBypass, impersonatedTenantId, isAdminSession } from "@/lib/admin";
 import { isClerkConfigured } from "@/lib/clerk";
 import { getUiLang, getUiTheme } from "@/lib/cookies";
-import { prisma } from "@/lib/db";
 import { getNavCounts } from "@/lib/nav-counts";
 import { hasClientsScreen } from "@/lib/documents/clients-nav";
-import { canManageTeamNav } from "@/lib/team";
+import { loadPlanUsage, type PlanUsage } from "@/lib/plan-usage";
 import { getTenantShell, requireTenantId } from "@/lib/tenant";
-import { canManageTenant } from "@/lib/tenant-role";
-import { actingAsLabel, fillUi, uiCopy, type UiCopy, type UiLang } from "@/lib/ui";
+import { activeRolePreview, visibleScreenKeys } from "@/lib/tenant-role";
+import { uiCopy } from "@/lib/ui";
+
+function rolePreviewLabel(role: { name: string; key: string }, ui: ReturnType<typeof uiCopy>): string {
+  const named = role.name.trim();
+  if (named) return named;
+  if (role.key === "owner") return ui.team.roleOwner;
+  if (role.key === "admin") return ui.team.roleAdmin;
+  if (role.key === "member") return ui.team.roleMember;
+  return role.key;
+}
 
 export async function AppShell({ children }: { children: React.ReactNode }) {
   const lang = await getUiLang();
@@ -19,32 +27,30 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
   const ui = uiCopy(lang);
   const admin = await isAdminSession();
   const actingId = await impersonatedTenantId();
-  const acting = actingId ? await getTenantShell(actingId) : null;
-  const actingDemo = actingId ? await loadActingDemo(actingId, ui, lang) : null;
   const clerkOn = isClerkConfigured();
 
   let counts = null;
   let tenantName: string | null = null;
-  let showTeam = false;
-  let showSettings = false;
-  let showClients = false;
-  let showCampaigns = false;
+  let screens: string[] | null = null;
+  let clientsConnected = false;
+  let planUsage: PlanUsage | null = null;
+  let previewLabel: string | null = null;
   try {
     const tenantId = await requireTenantId();
-    const [nav, shell, team, manager, clients, campaigns] = await Promise.all([
+    const [nav, shell, keys, clients, usage, preview] = await Promise.all([
       getNavCounts(tenantId),
       getTenantShell(tenantId),
-      canManageTeamNav(tenantId),
-      canManageTenant(),
+      visibleScreenKeys(),
       hasClientsScreen(tenantId),
-      campaignsEnabled(tenantId),
+      loadPlanUsage(tenantId),
+      activeRolePreview(),
     ]);
     counts = nav;
     tenantName = shell?.name ?? null;
-    showTeam = team;
-    showSettings = manager;
-    showClients = manager && clients;
-    showCampaigns = manager && campaigns;
+    screens = actingId ? keys.filter((key) => key !== "team") : keys;
+    clientsConnected = clients;
+    planUsage = usage;
+    previewLabel = preview ? rolePreviewLabel(preview, ui) : null;
   } catch {
     counts = null;
   }
@@ -56,46 +62,24 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
         ui={ui}
         admin={admin}
         counts={counts}
-        tenantName={tenantName}
-        lang={lang}
-        theme={theme}
-        showTeam={showTeam}
-        showSettings={showSettings}
-        showClients={showClients}
-        showCampaigns={showCampaigns}
+        screens={screens}
+        clientsConnected={clientsConnected}
         showAccount={clerkOn}
+        planUsage={planUsage}
       />
       <div className="app-main">
-        {acting ? (
-          <header className="topbar">
-            <form action="/api/admin/impersonate" method="post" className="acting-chip">
-              <span>
-                {actingAsLabel(ui, acting.name)}
-                {actingDemo ? <span className="acting-demo"> · {actingDemo}</span> : null}
-              </span>
-              <button type="submit" className="btn-ghost" name="clear" value="1">
-                {ui.stopActing}
-              </button>
-            </form>
-          </header>
+        <TopBar
+          ui={ui}
+          lang={lang}
+          theme={theme}
+          tenantName={tenantName}
+          isActing={Boolean(actingId)}
+        />
+        {previewLabel ? (
+          <RolePreviewBar viewing={ui.team.viewingAs.replace("{role}", previewLabel)} exitLabel={ui.team.exitPreview} />
         ) : null}
         <main className="main">{children}</main>
       </div>
     </div>
   );
-}
-
-async function loadActingDemo(tenantId: string, ui: UiCopy, lang: UiLang): Promise<string | null> {
-  const demo = await prisma.rapidDemo.findUnique({
-    where: { tenantId },
-    select: { code: true, websiteHost: true, expiresAt: true },
-  });
-  if (!demo) return null;
-  const parts = [demo.code];
-  const site = demo.websiteHost.trim();
-  if (site) parts.push(site);
-  if (demo.expiresAt) {
-    parts.push(fillUi(ui.admin.actingExpires, { when: absTime(demo.expiresAt.toISOString(), lang) }));
-  }
-  return parts.join(" · ");
 }

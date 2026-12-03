@@ -5,19 +5,25 @@
  * capability (two collection stages, no Smart NPV key, so nothing is ever sent
  * to Smart NPV and the screen shows its test-mode strip) and 7 clients, one per
  * state: review needed, collecting with a rejected file, advisor needed,
- * waiting for ID, complete, stage 2 open, quiet for 6 days. Two of them also get
- * a CRM contact (same Smart NPV uuid) so the file shows CRM details.
+ * waiting for ID, complete, stage 2 open, quiet for 6 days. Uploaded files are
+ * the samples in test/fixtures/documents (remoteId local: plus encrypted bytes).
+ * The review client matches a finished first wave: ID front and back, appendix,
+ * three payslips, one bank statement, and an open checklist review.
+ * Two of them also get a CRM contact so the file shows CRM details.
  *
  * Re-running resets those clients to the starting state. It refuses to run
  * against anything but a local database.
  */
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { encryptBytes } from "@/lib/crypto";
 import { MORTGAGE_RULES, checklistSlots } from "@/lib/documents/mortgage-rules";
 import { mapSmartProfile } from "@/lib/documents/smart-npv";
+import { applyExtractedBiometric } from "@/lib/documents/facts";
 import { freshDossier, dossierDone, activeStageOf, type SlotState } from "@/lib/documents/validate";
-import type { RulesDocument } from "@/lib/documents/rules";
+import type { Profile, RulesDocument } from "@/lib/documents/rules";
 
 const RULES: RulesDocument = {
   ...MORTGAGE_RULES,
@@ -40,6 +46,41 @@ const RULES: RulesDocument = {
   ],
 };
 
+const FIXTURE_DIR = path.join(process.cwd(), "test/fixtures/documents");
+
+/** Real local samples. Slot types without a sample still get a tiny generated PDF. */
+const FIXTURE_BY_TYPE: Record<string, { file: string; mime: string }[]> = {
+  id_card: [{ file: "תעודת זהות עם ספח copy.jpg", mime: "image/jpeg" }],
+  id_card_back: [{ file: "תעודת זהות חלק אחורי.jpg", mime: "image/jpeg" }],
+  id_appendix: [{ file: "sefach.png", mime: "image/png" }],
+  payslip: [
+    { file: "payslips_2026-08_2026-10.pdf", mime: "application/pdf" },
+    { file: "payslip_2026-10.pdf", mime: "application/pdf" },
+  ],
+  bank_statement: [{ file: "bank_statement__leumi_2026-08_2026-10.pdf", mime: "application/pdf" }],
+  loan_balances: [{ file: "loan_balances__יתרת_הלוואות.pdf", mime: "application/pdf" }],
+  tax_assessment: [{ file: "אישור פתיחת תיק במס הכנסה 2025.pdf", mime: "application/pdf" }],
+};
+
+const fixtureUse = new Map<string, number>();
+
+async function storedFile(docType: string, fallbackTitle: string): Promise<{ filename: string; mime: string; remoteId: string; bytesEnc: string }> {
+  const options = FIXTURE_BY_TYPE[docType];
+  if (options?.length) {
+    const n = fixtureUse.get(docType) ?? 0;
+    fixtureUse.set(docType, n + 1);
+    const picked = options[n % options.length];
+    const bytes = await readFile(path.join(FIXTURE_DIR, picked.file));
+    return {
+      filename: picked.file,
+      mime: picked.mime,
+      remoteId: `local:${picked.file}`,
+      bytesEnc: encryptBytes(bytes),
+    };
+  }
+  return { filename: `${docType}.pdf`, mime: "application/pdf", remoteId: `local:${docType}`, bytesEnc: await pdf(fallbackTitle) };
+}
+
 async function pdf(title: string): Promise<string> {
   const text = title.replace(/[()\\]/g, "");
   const stream = `BT /F1 18 Tf 40 540 Td (${text}) Tj ET BT /F1 11 Tf 40 510 Td (Sample document for local development) Tj ET`;
@@ -59,16 +100,16 @@ async function pdf(title: string): Promise<string> {
   return encryptBytes(Buffer.from(out, "latin1"));
 }
 
-function profileFor(first: string, last: string, phone: string, extra: Record<string, unknown> = {}) {
+function profileFor(first: string, last: string, phone: string, extra: Record<string, unknown> = {}, loans = true) {
   return {
     ...mapSmartProfile({
-      id_1: "123456782",
+      id_1: "000000018",
       firstname_1: first,
       lastname_1: last,
       phone_1: phone,
       status_report_1: "1",
-      banks_accounts: [{ uuid: "acct-1" }, { uuid: "acct-2" }],
-      liabilities: [{ balance: "1" }],
+      banks_accounts: [{ uuid: "acct-1" }],
+      ...(loans ? { liabilities: [{ balance: "1" }] } : {}),
       ...extra,
     }),
     firstHome: "true",
@@ -84,13 +125,15 @@ type Spec = {
   stage2?: boolean;
   task?: "review" | "advisor";
   taskSummary?: string;
+  /** Completed first wave: both ID sides, appendix, three payslips, one statement. No loans. */
+  reviewFile?: boolean;
   needsId?: boolean;
   ageDays: number;
   pipeline?: string;
 };
 
 const SPECS: Spec[] = [
-  { name: "נועה ברק", phone: "972521234567", uploaded: "all", task: "review", ageDays: 0.1 },
+  { name: "נועה ברק", phone: "972521234567", uploaded: "all", task: "review", reviewFile: true, ageDays: 0.1 },
   { name: "אורי שטרן", phone: "972547771203", uploaded: 5, rejectOne: "matches_profile", ageDays: 0.4 },
   { name: "יוסי אלמוג", phone: "972503318842", uploaded: 3, task: "advisor", taskSummary: "הלקוח שלח 5 פעמים תדפיס עו״ש שלא מכסה את החודשים הנדרשים וביקש לדבר עם יועץ.", rejectOne: "prior_calendar_months", ageDays: 1.2 },
   { name: "רותם כהן", phone: "972586602119", uploaded: 0, needsId: true, ageDays: 2.5 },
@@ -158,7 +201,10 @@ function assertLocalDatabase() {
       ],
     });
 
-    let profile = profileFor(first, last ?? "", spec.phone);
+    let profile = profileFor(first, last ?? "", spec.phone, {}, !spec.reviewFile);
+    if (spec.reviewFile) {
+      profile = { ...(applyExtractedBiometric(profile as Profile, "1", "yes") as Record<string, unknown>), loans: "none" };
+    }
     if (spec.stage2) profile = { ...profile, releasedStageId: "2", checklistReviewOpened: true };
     let slots: SlotState[] = [];
     if (!spec.needsId) {
@@ -166,7 +212,7 @@ function assertLocalDatabase() {
       const dossier = freshDossier({ smartClientId: `smart-${spec.phone}`, profile, slots: stage1 });
       slots = dossier.slots;
       const n = spec.uploaded === "all" ? slots.length : spec.uploaded;
-      slots = slots.map((slot, index) => index < n ? { ...slot, status: "uploaded" as const, filename: `${slot.docType}-${index}.pdf`, remoteId: `local:${slot.id}` } : slot);
+      slots = slots.map((slot, index) => index < n ? { ...slot, status: "uploaded" as const } : slot);
       if (spec.rejectOne) {
         const i = slots.findIndex((slot) => slot.status === "missing");
         if (i >= 0) slots[i] = { ...slots[i], failCount: spec.task === "advisor" ? 5 : 1, lastReason: spec.rejectOne };
@@ -195,21 +241,28 @@ function assertLocalDatabase() {
     for (const slot of slots) {
       if (slot.status !== "uploaded") continue;
       minute += 7;
+      const file = await storedFile(slot.docType, `${slot.docType} ${slot.id}`);
+      slot.filename = file.filename;
+      slot.remoteId = file.remoteId;
       await prisma.leadDocument.create({
         data: {
           tenantId,
           leadId: lead.id,
           dossierId: row.id,
           docType: slot.docType,
-          filename: slot.filename,
-          mime: "application/pdf",
+          filename: file.filename,
+          mime: file.mime,
           status: "uploaded",
-          remoteId: slot.remoteId,
-          bytesEnc: await pdf(`${slot.docType} - ${spec.name.length} - ${slot.id}`),
+          remoteId: file.remoteId,
+          bytesEnc: file.bytesEnc,
           createdAt: new Date(at.getTime() - 3 * 3600_000 + minute * 60_000),
         },
       });
     }
+    await prisma.dossier.update({
+      where: { id: row.id },
+      data: { slots: slots as unknown as Prisma.InputJsonValue },
+    });
     if (spec.rejectOne) {
       const slot = slots.find((s) => s.lastReason);
       if (slot) {

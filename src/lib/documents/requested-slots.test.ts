@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { copyFor } from "@/lib/copy";
 import { mergeSlots, requestedSlots } from "./dossier";
 import { MORTGAGE_RULES } from "./mortgage-rules";
-import { freshDossier, dossierDone, type DossierState } from "./validate";
+import { freshDossier, dossierDone, flagRequestedSlots, receiveAdvisorSlots, type DossierState } from "./validate";
 
 function state(): DossierState {
   return freshDossier({
@@ -38,6 +38,25 @@ describe("advisor-requested documents", () => {
     const merged = mergeSlots(current.slots, [{ id: "id_card#1#0", docType: "id_card", stage: "identity", index: 0 }]);
     expect(merged.map((slot) => slot.id)).toEqual(["id_card#1#0", "loan_balances#req#0"]);
     expect(dossierDone(merged)).toBe(false);
+  });
+
+  it("marks the asked slots requested and leaves them missing", () => {
+    const current = state();
+    const next = flagRequestedSlots(current.slots, ["id_card#1#0", "missing"]);
+    expect(next[0]).toMatchObject({ status: "missing", requested: true });
+  });
+
+  it("keeps an approved slot approved when the advisor asks for it again", () => {
+    const received = receiveAdvisorSlots(state().slots, ["id_card#1#0"]);
+    const next = flagRequestedSlots(received, ["id_card#1#0"]);
+    expect(next[0]).toMatchObject({ status: "uploaded", requested: true });
+  });
+
+  it("closes a missing slot when the advisor marks it received", () => {
+    const current = state();
+    const next = receiveAdvisorSlots(current.slots, ["id_card#1#0"]);
+    expect(next[0]).toMatchObject({ status: "uploaded", remoteId: "advisor:id_card#1#0" });
+    expect(dossierDone(next)).toBe(true);
   });
 
   it("names every requested document in one message, with the advisor note", () => {

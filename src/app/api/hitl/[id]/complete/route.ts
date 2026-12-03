@@ -11,7 +11,7 @@ import { closeConversationAsDone } from "@/lib/flow/rotate-conversation";
 import { runTurnNow, sendAndSave, tryDispatchNudgeEvent, tryDispatchOwnerAlertEvents } from "@/lib/flow/run-turn";
 import { getRequest, REQUEST_APPROVAL_TASK } from "@/lib/requests";
 import { prisma } from "@/lib/db";
-import { requireTenantId } from "@/lib/tenant";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 
 /** Every CRM refresh the decision triggers (task, messages, closed thread) runs once, at the end. */
 export function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -22,8 +22,10 @@ async function handle(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const access = await tenantPermissionOr403("crm.decide");
+  if (access instanceof Response) return access;
   const { id } = await params;
-  const tenantId = await requireTenantId();
+  const tenantId = access.tenantId;
   const form = await req.formData();
   const note = String(form.get("note") ?? "");
   const approved = String(form.get("approved") ?? "") === "yes";

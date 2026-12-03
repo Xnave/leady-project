@@ -17,10 +17,12 @@ import {
   type DocumentConfig,
 } from "@/lib/flow/document-config";
 import { capabilityState } from "@/lib/flow/registry";
-import { loadTurnContext, type ConnectionView } from "@/lib/conversations";
+import { insertAgentMessage, loadTurnContext, type ConnectionView } from "@/lib/conversations";
 import { reopenConversation } from "@/lib/flow/rotate-conversation";
 import type { TurnContext } from "@/lib/flow/types";
-import { fetchZernioMedia, isZernioMediaUrl, sendZernioInboxMessage } from "@/lib/zernio";
+import { fetchZernioMedia, isZernioMediaUrl, sendWhatsAppTemplate, sendZernioInboxMessage, zernioConfigured } from "@/lib/zernio";
+import { isSendable } from "@/lib/campaigns/templates";
+import { documentRequestParams, documentRequestText, whatsAppWindowClosed } from "./request-template";
 import { blankFormFilePath, blankFormHref } from "./blank-form";
 import { extractDocument, type DocExtraction } from "./extract";
 import {
@@ -39,12 +41,14 @@ import { docLabel, type BlankFormDef, type Profile, type RulesDocument, type Slo
 import { checklistSlots, nextCollectionStageId, releasedStageId } from "./mortgage-rules";
 import { exceedsWhatsAppImage, isImageFile, isUploadableFile, refineDocumentMeta, smartUploadName, uploadDay, ZERNIO_UPLOAD_BYTES, ZERNIO_UPLOAD_LABEL } from "./file-types";
 import { phoneKey, smartNpvApiKey, storedClientByPhone } from "./client-sync";
-import { senderPhone } from "@/lib/demo-phone";
+import { replyStaysHere, senderPhone } from "@/lib/demo-phone";
 import { filesToPdf, photoDone } from "./images";
 import { slotNeedsUpload, SMART_NPV_HOST, SmartNpvAuthError, smartClientFor, type SmartClient } from "./smart-npv";
 import {
   activeStageOf,
   commitSlot,
+  flagRequestedSlots,
+  receiveAdvisorSlots,
   dossierDone,
   extraPayslipSlotIds,
   formatStatementMonth,
@@ -880,6 +884,7 @@ export function mergeSlots(previous: SlotState[], next: Slot[]): SlotState[] {
       remoteId: previous.remoteId,
       filename: previous.filename,
       ...(previous.coveredMonths?.length ? { coveredMonths: previous.coveredMonths } : {}),
+      ...(previous.requested ? { requested: true } : {}),
     };
   });
   for (const slot of previous) {
@@ -1018,6 +1023,104 @@ function payslipAsk(
   const missing = window.filter((month) => !held.includes(month));
   if (!missing.length) return chat.documents.askPayslips;
   return chat.documents.payslipGap(monthList(held, lang, now), monthList(missing, lang, now), who);
+}
+
+/**
+ * The phrase the advisor's request names for each chosen document.
+ * Payslips and statements use the same months the conversation asks for.
+ */
+export function advisorRequestLabels(
+  state: DossierState,
+  rules: RulesDocument,
+  docTypes: string[],
+  lang: "en" | "he",
+  now = new Date(),
+): string[] {
+  const chat = copyFor(lang).chat;
+  const labels: string[] = [];
+  for (const docType of [...new Set(docTypes)]) {
+    if (!rules.documents[docType]) continue;
+    const existing = state.slots.filter((slot) => slot.docType === docType);
+    if (docType === "payslip") {
+      labels.push(...payslipRequestLabels(state, existing, lang, now));
+      continue;
+    }
+    const seen = new Set<string>();
+    const slots = existing.length ? existing : [fallbackSlot(rules, docType, now)];
+    for (const slot of slots) {
+      const who = borrowerFileWho(state.profile, slot.borrower, lang);
+      const label = who
+        ? chat.documents.ownedBy(slotDisplayLabel(rules, slot, lang), who)
+        : slotDisplayLabel(rules, slot, lang);
+      if (!label || seen.has(label)) continue;
+      seen.add(label);
+      labels.push(label);
+    }
+  }
+  return labels;
+}
+
+function payslipPhrase(months: string[], lang: "en" | "he", now: Date): string {
+  const listed = monthList(months, lang, now);
+  if (lang === "he") return months.length < 2 ? `תלוש שכר של ${listed}` : `תלושי שכר של ${listed}`;
+  return months.length < 2 ? `Payslip for ${listed}` : `Payslips for ${listed}`;
+}
+
+function savedPayslipMonths(slots: SlotState[]): string[] {
+  return [...new Set(slots.filter((slot) => slot.status === "uploaded").flatMap((slot) => {
+    const covered = slot.coveredMonths ?? [];
+    return covered.length ? covered : monthsNamedIn(slot.filename);
+  }))].sort();
+}
+
+function payslipRequestLabels(
+  state: DossierState,
+  existing: SlotState[],
+  lang: "en" | "he",
+  now: Date,
+): string[] {
+  const chat = copyFor(lang).chat;
+  const window = priorCalendarMonths(now);
+  const scoped = existing.filter((slot) => slot.borrower);
+  const loose = existing.filter((slot) => !slot.borrower);
+  const borrowers = [...new Set(scoped.map((slot) => slot.borrower || ""))];
+  const groups = borrowers.length ? borrowers : [""];
+  const phrases = groups.map((borrower) => {
+    const who = borrower ? borrowerFileWho(state.profile, borrower, lang) : "";
+    const mine = [
+      ...scoped.filter((slot) => slot.borrower === borrower),
+      ...(borrowers.length <= 1 ? loose : []),
+    ];
+    const held = savedPayslipMonths(mine).filter((month) => window.includes(month));
+    const missing = window.filter((month) => !held.includes(month));
+    if (held.length && missing.length) return chat.documents.payslipGap(monthList(held, lang, now), monthList(missing, lang, now), who);
+    const phrase = payslipPhrase(missing.length ? missing : window, lang, now);
+    return who ? chat.documents.ownedBy(phrase, who) : phrase;
+  });
+  return [...new Set(phrases)];
+}
+
+function fallbackSlot(rules: RulesDocument, docType: string, now: Date): SlotState {
+  const requirement = rules.requirements.find((item) => item.docType === docType);
+  const months = requirement?.months ? priorCalendarMonths(now, requirement.months) : undefined;
+  const year = requirement?.year === "taxYear"
+    ? rules.taxYear
+    : requirement?.year === "accountantYear"
+      ? rules.accountantYear
+      : undefined;
+  return {
+    id: docType,
+    docType,
+    stage: requirement?.stage ?? "",
+    index: 0,
+    status: "missing",
+    failCount: 0,
+    lastReason: "",
+    remoteId: "",
+    filename: "",
+    ...(months ? { months } : {}),
+    ...(year ? { year } : {}),
+  };
 }
 
 export function documentFileAsk(
@@ -2929,6 +3032,106 @@ async function sendDocumentsMessage(opts: {
 }
 
 /**
+ * Sends an approved document template outside the 24h window, then stores the
+ * filled text on the lead's thread. A demo thread is stored and not delivered.
+ */
+async function sendDocumentTemplate(opts: {
+  tenantId: string;
+  leadId: string;
+  templateId: string;
+  name: string;
+  documents: string;
+}): Promise<{ ok: true; text: string } | { ok: false; error: "template_required" | "send_failed" | "no_open_conversation" }> {
+  const [template, lead] = await Promise.all([
+    prisma.whatsAppTemplate.findFirst({ where: { id: opts.templateId, tenantId: opts.tenantId } }),
+    prisma.lead.findFirst({
+      where: { id: opts.leadId, tenantId: opts.tenantId },
+      select: { externalUserId: true, fields: true, channelId: true, channel: { select: { agentId: true } } },
+    }),
+  ]);
+  if (!template || !isSendable(template.status)) return { ok: false, error: "template_required" };
+  const params = documentRequestParams(template.body, opts.name, opts.documents);
+  if (!params || !lead) return { ok: false, error: "template_required" };
+  const text = documentRequestText(template.text, template.body, opts.name, opts.documents);
+  const fields = (lead.fields ?? {}) as { phone?: string; demoReplyHereOnly?: unknown };
+  const phone = senderPhone(lead.externalUserId, fields.phone);
+  const localOnly = replyStaysHere(fields, lead.externalUserId) || lead.externalUserId.startsWith("demo-");
+  if (!localOnly) {
+    if (!zernioConfigured() || !phone) return { ok: false, error: "send_failed" };
+    try {
+      await sendWhatsAppTemplate({
+        accountId: template.accountId,
+        phone,
+        template: { name: template.name, language: template.language },
+        params,
+      });
+    } catch (err) {
+      console.warn(JSON.stringify({
+        msg: "documents.template_send_failed",
+        tenantId: opts.tenantId,
+        leadId: opts.leadId,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+      return { ok: false, error: "send_failed" };
+    }
+  }
+  const saved = await saveDocumentsOutbound({
+    tenantId: opts.tenantId,
+    leadId: opts.leadId,
+    text,
+    key: `documents-template-${opts.leadId}-${template.id}-${Date.now()}`,
+    channelId: lead.channelId,
+    agentId: lead.channel.agentId,
+  });
+  return saved ? { ok: true, text } : { ok: false, error: "no_open_conversation" };
+}
+
+/** Writes the ask onto the lead's thread without sending it again. */
+async function saveDocumentsOutbound(opts: {
+  tenantId: string;
+  leadId: string;
+  text: string;
+  key: string;
+  channelId: string;
+  agentId: string;
+}): Promise<boolean> {
+  const open = await prisma.conversation.findFirst({
+    where: { tenantId: opts.tenantId, leadId: opts.leadId, status: { not: "closed" } },
+    orderBy: { updatedAt: "desc" },
+  });
+  const latest = open ?? await prisma.conversation.findFirst({
+    where: { tenantId: opts.tenantId, leadId: opts.leadId },
+    orderBy: { updatedAt: "desc" },
+  });
+  let conversationId = latest?.id ?? "";
+  if (latest?.status === "closed") {
+    await reopenConversation({ tenantId: opts.tenantId, conversationId: latest.id, reason: "documents_request" });
+  }
+  if (!conversationId) {
+    if (!opts.agentId) return false;
+    const created = await prisma.conversation.create({
+      data: {
+        tenantId: opts.tenantId,
+        leadId: opts.leadId,
+        channelId: opts.channelId,
+        agentId: opts.agentId,
+        status: "open",
+        flowState: "talk",
+        flowVersion: 1,
+        lifecycleReason: "documents_request",
+      },
+      select: { id: true },
+    });
+    conversationId = created.id;
+  }
+  await insertAgentMessage(opts.tenantId, conversationId, opts.text, {
+    providerMessageId: opts.key,
+    leadId: opts.leadId,
+  });
+  return true;
+}
+
+/**
  * The advisor releases the next collection stage. No document types are invented.
  * The lead gets one agent message that the next documents are starting.
  */
@@ -3364,34 +3567,56 @@ export async function requestDocuments(opts: {
   leadId: string;
   docTypes: string[];
   note: string;
+  /** Edited free-text message. When set, this is what the lead receives. */
+  text?: string;
   lang: "en" | "he";
+  /** Set when the 24h window is closed, or when the advisor picked a template. */
+  templateId?: string;
 }): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
-  const [config, dossier] = await Promise.all([
+  const [config, dossier, lead] = await Promise.all([
     readConfig(opts.tenantId),
     prisma.dossier.findFirst({
       where: { tenantId: opts.tenantId, leadId: opts.leadId },
       orderBy: { createdAt: "desc" },
     }),
+    prisma.lead.findFirst({
+      where: { id: opts.leadId, tenantId: opts.tenantId },
+      select: { displayName: true, externalUserId: true, lastLeadMessageAt: true, channel: { select: { provider: true } } },
+    }),
   ]);
-  if (!dossier || !config) return { ok: false, error: "not_found" };
+  if (!dossier || !config || !lead) return { ok: false, error: "not_found" };
   const state = stateOf(dossier);
   if (state.status === "needs_id") return { ok: false, error: "not_matched" };
   const added = requestedSlots(state, config.rules, opts.docTypes);
   if (!added.length) return { ok: false, error: "empty" };
   const slots = [...state.slots, ...added];
-  const labels = added.map((slot) => {
-    const label = slotDisplayLabel(config.rules, slot, opts.lang);
-    return label;
-  });
-  const text = copyFor(opts.lang).chat.documents.requestFiles(labels, opts.note.trim());
-  const sent = await sendDocumentsMessage({
-    tenantId: opts.tenantId,
-    leadId: opts.leadId,
-    text,
-    reason: "documents_request",
-    key: `documents-request-${opts.leadId}-${added.map((slot) => slot.id).join(",")}`,
-  });
-  if (!sent) return { ok: false, error: "no_open_conversation" };
+  const labels = advisorRequestLabels(state, config.rules, opts.docTypes, opts.lang);
+  const documents = labels.join(", ");
+  const windowClosed = lead.channel.provider === "whatsapp" && whatsAppWindowClosed(lead.lastLeadMessageAt);
+  const templateId = opts.templateId?.trim() ?? "";
+  if (windowClosed && !templateId) return { ok: false, error: "template_required" };
+  let text: string;
+  if (templateId) {
+    const sent = await sendDocumentTemplate({
+      tenantId: opts.tenantId,
+      leadId: opts.leadId,
+      templateId,
+      name: lead.displayName?.trim() || "",
+      documents,
+    });
+    if (!sent.ok) return sent;
+    text = sent.text;
+  } else {
+    text = opts.text?.trim() || copyFor(opts.lang).chat.documents.requestFiles(labels, opts.note.trim());
+    const sent = await sendDocumentsMessage({
+      tenantId: opts.tenantId,
+      leadId: opts.leadId,
+      text,
+      reason: "documents_request",
+      key: `documents-request-${opts.leadId}-${added.map((slot) => slot.id).join(",")}`,
+    });
+    if (!sent) return { ok: false, error: "no_open_conversation" };
+  }
   await prisma.dossier.update({
     where: { id: dossier.id },
     data: {
@@ -3403,4 +3628,176 @@ export async function requestDocuments(opts: {
   });
   await safeRefreshLeadState(opts.tenantId, opts.leadId);
   return { ok: true, text };
+}
+
+async function loadOpenDossier(tenantId: string, leadId: string) {
+  const dossier = await prisma.dossier.findFirst({
+    where: { tenantId, leadId },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!dossier) return null;
+  return { dossier, state: stateOf(dossier) };
+}
+
+/**
+ * The advisor marks checklist rows as already received. The slots close without
+ * a customer file, and the activity log keeps one line.
+ */
+export async function acceptAdvisorDocuments(opts: {
+  tenantId: string;
+  leadId: string;
+  slotIds: string[];
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const loaded = await loadOpenDossier(opts.tenantId, opts.leadId);
+  if (!loaded) return { ok: false, error: "not_found" };
+  const { dossier, state } = loaded;
+  const wanted = new Set(opts.slotIds);
+  const targets = state.slots.filter((slot) => wanted.has(slot.id) && slot.status !== "uploaded");
+  if (!targets.length) return { ok: false, error: "empty" };
+  const slots = receiveAdvisorSlots(state.slots, targets.map((slot) => slot.id));
+  await prisma.dossier.update({
+    where: { id: dossier.id },
+    data: {
+      slots: slots as unknown as Prisma.InputJsonValue,
+      status: dossierDone(slots) ? "complete" : "gathering",
+      activeStage: activeStageOf(slots),
+    },
+  });
+  await prisma.leadDocument.create({
+    data: {
+      tenantId: opts.tenantId,
+      leadId: opts.leadId,
+      dossierId: dossier.id,
+      docType: targets[0]?.docType ?? "",
+      status: "received",
+      remoteId: `advisor:${targets[0]?.id ?? "received"}`,
+      validation: { event: "advisor_received", slotIds: targets.map((slot) => slot.id) },
+    },
+  });
+  await safeRefreshLeadState(opts.tenantId, opts.leadId);
+  return { ok: true };
+}
+
+/**
+ * The advisor attaches a file to a row already marked received. The bytes stay
+ * here so the file can be opened, and a live tenant also sends them to Smart NPV.
+ */
+export async function attachAdvisorFile(opts: {
+  tenantId: string;
+  leadId: string;
+  slotIds: string[];
+  filename: string;
+  mime: string;
+  bytes: Buffer;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const refined = refineDocumentMeta({ mime: opts.mime, filename: opts.filename, bytes: opts.bytes });
+  if (!isUploadableFile(refined.mime, refined.filename)) return { ok: false, error: "unsupported_type" };
+  if (opts.bytes.length > MAX_BYTES) return { ok: false, error: "too_large" };
+  const [config, loaded, lead] = await Promise.all([
+    readConfig(opts.tenantId),
+    loadOpenDossier(opts.tenantId, opts.leadId),
+    prisma.lead.findFirst({
+      where: { tenantId: opts.tenantId, id: opts.leadId },
+      select: { externalUserId: true, fields: true },
+    }),
+  ]);
+  if (!loaded || !config || !lead) return { ok: false, error: "not_found" };
+  const wanted = new Set(opts.slotIds);
+  const slot = loaded.state.slots.find((item) => wanted.has(item.id) && item.status === "uploaded");
+  if (!slot) return { ok: false, error: "empty" };
+  const storedName = refined.filename || opts.filename || "file";
+  const remoteId = `local:${storedName}`;
+  const fields = (lead.fields ?? {}) as Record<string, unknown>;
+  const phone = typeof fields.phone === "string" && fields.phone ? fields.phone : lead.externalUserId;
+  if (!isTestLead(config, phone) && loaded.state.smartClientId) {
+    try {
+      const client = smartClientFor({ baseUrl: config.baseUrl, apiKey: documentApiKey(config) });
+      await client.upload({
+        clientId: loaded.state.smartClientId,
+        docType: slot.docType,
+        filename: storedName,
+        mime: refined.mime,
+        bytes: opts.bytes,
+      });
+    } catch (err) {
+      warnDocuments("documents.manual_upload_failed", {
+        filename: storedName,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  const next = commitSlot(loaded.state, slot.id, remoteId, storedName);
+  await prisma.dossier.update({
+    where: { id: loaded.dossier.id },
+    data: {
+      slots: next.slots as unknown as Prisma.InputJsonValue,
+      status: next.status,
+      activeStage: next.activeStage,
+    },
+  });
+  await prisma.leadDocument.create({
+    data: {
+      tenantId: opts.tenantId,
+      leadId: opts.leadId,
+      dossierId: loaded.dossier.id,
+      docType: slot.docType,
+      filename: storedName,
+      mime: refined.mime || "application/pdf",
+      status: "uploaded",
+      remoteId,
+      bytesEnc: encryptBytes(opts.bytes),
+      validation: { accepted: true, slotId: slot.id, manual: true },
+    },
+  });
+  await safeRefreshLeadState(opts.tenantId, opts.leadId);
+  return { ok: true };
+}
+
+/**
+ * The advisor asks again for rows already on the checklist. Those slots are
+ * marked requested, the customer gets one message, and the activity log records it.
+ */
+export async function askAdvisorDocuments(opts: {
+  tenantId: string;
+  leadId: string;
+  slotIds: string[];
+  lang: "en" | "he";
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const [config, loaded] = await Promise.all([
+    readConfig(opts.tenantId),
+    loadOpenDossier(opts.tenantId, opts.leadId),
+  ]);
+  if (!loaded || !config) return { ok: false, error: "not_found" };
+  const { dossier, state } = loaded;
+  const wanted = new Set(opts.slotIds);
+  const targets = state.slots.filter((slot) => wanted.has(slot.id) && !slot.requested);
+  if (!targets.length) return { ok: false, error: "empty" };
+  const labels = [...new Set(targets.map((slot) => slotDisplayLabel(config.rules, slot, opts.lang)))];
+  const text = copyFor(opts.lang).chat.documents.requestFiles(labels, "");
+  const sent = await sendDocumentsMessage({
+    tenantId: opts.tenantId,
+    leadId: opts.leadId,
+    text,
+    reason: "documents_request",
+    key: `documents-ask-${opts.leadId}-${targets.map((slot) => slot.id).join(",")}`,
+  });
+  if (!sent) return { ok: false, error: "no_open_conversation" };
+  const slots = flagRequestedSlots(state.slots, targets.map((slot) => slot.id));
+  await prisma.dossier.update({
+    where: { id: dossier.id },
+    data: { slots: slots as unknown as Prisma.InputJsonValue },
+  });
+  await prisma.leadDocument.create({
+    data: {
+      tenantId: opts.tenantId,
+      leadId: opts.leadId,
+      dossierId: dossier.id,
+      docType: targets[0]?.docType ?? "",
+      status: "requested",
+      remoteId: `advisor:ask:${targets[0]?.id ?? "ask"}`,
+      validation: { event: "advisor_requested", slotIds: targets.map((slot) => slot.id) },
+    },
+  });
+  await safeRefreshLeadState(opts.tenantId, opts.leadId);
+  return { ok: true };
 }

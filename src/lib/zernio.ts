@@ -185,8 +185,10 @@ export async function createZernioProfile(name: string): Promise<string> {
   }
 }
 
+export type ZernioPlatform = "whatsapp" | "instagram" | "facebook";
+
 export async function zernioConnectUrl(opts: {
-  platform: "whatsapp" | "instagram";
+  platform: ZernioPlatform;
   profileId: string;
   redirectUrl: string;
 }): Promise<string> {
@@ -207,6 +209,88 @@ export async function zernioWhatsAppConnectUrl(opts: {
   redirectUrl: string;
 }): Promise<string> {
   return zernioConnectUrl({ ...opts, platform: "whatsapp" });
+}
+
+export type FacebookPageChoice = {
+  id: string;
+  name: string;
+  username: string;
+};
+
+export type FacebookAccount = {
+  accountId: string;
+  identity: string;
+};
+
+/** Pages returned by GET /connect/facebook/select-page. Tokens stay server-side. */
+export function facebookPagesFrom(body: unknown): FacebookPageChoice[] {
+  if (!body || typeof body !== "object") return [];
+  const pages = (body as { pages?: unknown }).pages;
+  if (!Array.isArray(pages)) return [];
+  const out: FacebookPageChoice[] = [];
+  for (const page of pages) {
+    if (!page || typeof page !== "object") continue;
+    const row = page as { id?: unknown; name?: unknown; username?: unknown };
+    const id = typeof row.id === "string" ? row.id.trim() : "";
+    if (!id) continue;
+    out.push({
+      id,
+      name: typeof row.name === "string" ? row.name.trim() : "",
+      username: typeof row.username === "string" ? row.username.trim() : "",
+    });
+  }
+  return out;
+}
+
+/** Account created by POST /connect/facebook/select-page. */
+export function facebookAccountFrom(body: unknown): FacebookAccount | null {
+  if (!body || typeof body !== "object") return null;
+  const root = body as { account?: unknown; accounts?: unknown };
+  const first = Array.isArray(root.accounts) ? root.accounts[0] : undefined;
+  const account = (root.account && typeof root.account === "object" ? root.account : first) as
+    | { accountId?: unknown; username?: unknown; displayName?: unknown; selectedPageName?: unknown }
+    | undefined;
+  if (!account) return null;
+  const accountId = typeof account.accountId === "string" ? account.accountId.trim() : "";
+  if (!accountId) return null;
+  const identity =
+    (typeof account.displayName === "string" && account.displayName.trim()) ||
+    (typeof account.selectedPageName === "string" && account.selectedPageName.trim()) ||
+    (typeof account.username === "string" && account.username.trim()) ||
+    accountId;
+  return { accountId, identity };
+}
+
+export async function listFacebookPages(opts: {
+  profileId: string;
+  tempToken: string;
+}): Promise<FacebookPageChoice[]> {
+  const qs = new URLSearchParams({ profileId: opts.profileId });
+  const body = await zernio<unknown>(`/connect/facebook/select-page?${qs.toString()}`, {
+    headers: { "X-Temp-Token": opts.tempToken },
+  });
+  return facebookPagesFrom(body);
+}
+
+export async function selectFacebookPage(opts: {
+  profileId: string;
+  pageId: string;
+  tempToken: string;
+  userProfile?: Record<string, unknown>;
+}): Promise<FacebookAccount> {
+  const body = await zernio<unknown>("/connect/facebook/select-page", {
+    method: "POST",
+    headers: { "X-Temp-Token": opts.tempToken },
+    body: JSON.stringify({
+      profileId: opts.profileId,
+      pageId: opts.pageId,
+      tempToken: opts.tempToken,
+      userProfile: opts.userProfile ?? {},
+    }),
+  });
+  const account = facebookAccountFrom(body);
+  if (!account) throw new Error("Zernio did not return a Facebook account");
+  return account;
 }
 
 export type ZernioWebhookSettings = {
@@ -262,17 +346,33 @@ export async function sendWhatsAppTemplate(opts: {
   template: { name: string; language: string };
   params: string[];
 }): Promise<{ conversationId: string }> {
-  const res = await zernio<{ data?: { conversationId?: string } }>("/inbox/conversations", {
-    method: "POST",
-    body: JSON.stringify({
-      accountId: opts.accountId,
-      participantId: opts.phone.replace(/\D/g, ""),
-      templateName: opts.template.name,
-      templateLanguage: opts.template.language,
-      templateParams: opts.params,
-    }),
-  });
-  return { conversationId: res.data?.conversationId ?? "" };
+  try {
+    const res = await zernio<{ data?: { conversationId?: string } }>("/inbox/conversations", {
+      method: "POST",
+      body: JSON.stringify({
+        accountId: opts.accountId,
+        participantId: opts.phone.replace(/\D/g, ""),
+        templateName: opts.template.name,
+        templateLanguage: opts.template.language,
+        templateParams: opts.params,
+      }),
+    });
+    void noteTemplateBilling(opts.accountId, "active", opts.template.name);
+    return { conversationId: res.data?.conversationId ?? "" };
+  } catch (err) {
+    const { noteChannelTemplateAttempt, whatsAppPaymentSignal } = await import("@/lib/channels/whatsapp-payment");
+    const signal = whatsAppPaymentSignal(err);
+    const raw = (signal?.detail || (err instanceof Error ? err.message : String(err))).replace(/^Zernio \d+:\s*/, "").trim();
+    void noteChannelTemplateAttempt(opts.accountId, raw ? `${opts.template.name}: ${raw}` : opts.template.name, signal?.status ?? "missing").catch(() => undefined);
+    throw err;
+  }
+}
+
+/** Records the billing result on the channel. A bookkeeping failure never changes the send. */
+function noteTemplateBilling(accountId: string, status: "active" | "missing" | "unpaid", detail: string): void {
+  void import("@/lib/channels/whatsapp-payment")
+    .then((mod) => mod.rememberWhatsAppPayment(accountId, status, detail))
+    .catch(() => undefined);
 }
 
 export type ZernioWhatsAppTemplate = {

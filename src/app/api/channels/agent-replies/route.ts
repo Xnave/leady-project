@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 
 export async function GET() {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("channels.manage");
   if (access instanceof Response) return access;
   const { tenantId } = access;
 
@@ -31,7 +31,7 @@ export async function GET() {
 }
 
 export async function PATCH(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("channels.manage");
   if (access instanceof Response) return access;
   const { tenantId } = access;
 

@@ -40,7 +40,7 @@ export async function bindZernioChannel(opts: {
   profileId: string;
   accountId: string;
   identity: string;
-  provider: "whatsapp" | "instagram";
+  provider: "whatsapp" | "instagram" | "facebook";
 }): Promise<void> {
   const agent = await prisma.agent.findFirst({ where: { tenantId: opts.tenantId } });
   if (!agent) throw new Error("No agent");
@@ -73,7 +73,9 @@ export async function bindZernioChannel(opts: {
     throw new Error(
       opts.provider === "instagram"
         ? "This Instagram account is already connected to another tenant"
-        : "This WhatsApp number is already connected to another tenant",
+        : opts.provider === "facebook"
+          ? "This Facebook Page is already connected to another tenant"
+          : "This WhatsApp number is already connected to another tenant",
     );
   }
   if (taken) {

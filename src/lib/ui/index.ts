@@ -10,7 +10,7 @@ export function isUiLang(value: string | undefined | null): value is UiLang {
 }
 
 export function isUiTheme(value: string | undefined | null): value is UiTheme {
-  return value === "system" || value === "light" || value === "dark";
+  return value === "system" || value === "light" || value === "dark" || value === "warm";
 }
 
 export function uiCopy(lang: UiLang): UiCopy {

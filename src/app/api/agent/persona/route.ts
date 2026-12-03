@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { loadPersona, savePersona } from "@/lib/persona/store";
 import { PersonaConfigError } from "@/lib/persona/validate";
-import { tenantRoleOr403 } from "@/lib/tenant-role";
+import { tenantPermissionOr403 } from "@/lib/tenant-role";
 
 export async function GET() {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("agent.edit");
   if (access instanceof Response) return access;
   const row = await loadPersona(prisma, access.tenantId);
   if (!row) return NextResponse.json({ error: "no agent" }, { status: 404 });
@@ -13,7 +13,7 @@ export async function GET() {
 }
 
 export async function PUT(req: Request) {
-  const access = await tenantRoleOr403("manager");
+  const access = await tenantPermissionOr403("agent.edit");
   if (access instanceof Response) return access;
   const body = (await req.json().catch(() => null)) as { persona?: unknown } | null;
   const row = await loadPersona(prisma, access.tenantId);
