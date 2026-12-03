@@ -1092,6 +1092,8 @@ export type UiCopy = {
     submitting: string;
     confirmTitle: string;
     confirmBody: string;
+    confirmPayment: string;
+    confirmPaymentLink: string;
     confirm: string;
     cancel: string;
     submitted: string;

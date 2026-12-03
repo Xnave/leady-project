@@ -7,12 +7,18 @@ import type { UiLang } from "@/lib/ui";
 import { loadCampaignSettings, tenantWhatsAppAccount } from "./store";
 import { expectedParamCount } from "./manage";
 
-/** Owner/admin page guard for the campaigns add-on. */
-export async function campaignPageAccess() {
+/** Owner/admin page guard. Templates stay available when the campaigns add-on is off. */
+export async function templatePageAccess() {
   const access = await requireTenantRoleForPage("manager");
   const settings = await loadCampaignSettings(access.tenantId);
-  if (!settings.enabled) redirect("/");
   return { ...access, settings };
+}
+
+/** Owner/admin page guard for the campaigns add-on. */
+export async function campaignPageAccess() {
+  const access = await templatePageAccess();
+  if (!access.settings.enabled) redirect("/");
+  return access;
 }
 
 export type EditorTemplate = { id: string; title: string; text: string; body: string; category: string; paramCount: number; examples: string[] };

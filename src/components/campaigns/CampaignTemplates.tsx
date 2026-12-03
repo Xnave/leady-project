@@ -356,6 +356,12 @@ export function CampaignTemplates({
               <div className="campaign-confirm" role="group" aria-label={copy.confirmTitle}>
                 <strong>{copy.confirmTitle}</strong>
                 <p className="muted">{copy.confirmBody}</p>
+                <p className="muted">
+                  {copy.confirmPayment}{" "}
+                  <a href="https://www.facebook.com/business/help/488291839463771" target="_blank" rel="noopener noreferrer">
+                    {copy.confirmPaymentLink}
+                  </a>
+                </p>
                 <div className="field-form-actions">
                   <button type="button" className="btn" disabled={submitting} aria-busy={submitting} onClick={() => void submit()}>
                     {submitting ? copy.submitting : copy.confirm}

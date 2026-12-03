@@ -1472,6 +1472,8 @@ export const he: UiCopy = {
     submitting: "שולח…",
     confirmTitle: "לשלוח לאישור?",
     confirmBody: "‏Meta בודקת את התבנית בדיוק כמו בתצוגה המקדימה, בדרך כלל תוך 24 שעות. אי אפשר לערוך אותה בזמן הבדיקה.",
+    confirmPayment: "לפני כן צריך להגדיר אמצעי תשלום בחשבון הוואטסאפ. בלי זה Meta לא מאשרת תבניות.",
+    confirmPaymentLink: "איך מגדירים אמצעי תשלום",
     confirm: "שליחה לאישור",
     cancel: "ביטול",
     submitted: "נשלחה לאישור.",

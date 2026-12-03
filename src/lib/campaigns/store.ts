@@ -40,9 +40,11 @@ export async function saveAdminSettings(tenantId: string, patch: AdminSettingsPa
 }
 
 export async function acceptCampaignTerms(tenantId: string, actor: string, now = new Date()): Promise<void> {
-  await prisma.tenantCampaignSettings.update({
+  const data = { termsVersion: CAMPAIGN_TERMS_VERSION, termsAcceptedAt: now, termsAcceptedBy: actor };
+  await prisma.tenantCampaignSettings.upsert({
     where: { tenantId },
-    data: { termsVersion: CAMPAIGN_TERMS_VERSION, termsAcceptedAt: now, termsAcceptedBy: actor },
+    create: { tenantId, ...data },
+    update: data,
   });
 }
 
@@ -209,7 +211,6 @@ export async function submitTemplate(opts: {
   requireDocumentList?: boolean;
 }): Promise<SubmitResult> {
   const settings = await loadCampaignSettings(opts.tenantId);
-  if (!settings.enabled) return { ok: false, error: "not_enabled" };
   if (!termsAccepted(settings)) return { ok: false, error: "terms_required" };
   const account = await tenantWhatsAppAccount(opts.tenantId);
   if (!account) return { ok: false, error: "no_whatsapp" };

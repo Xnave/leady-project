@@ -1472,6 +1472,8 @@ export const en: UiCopy = {
     submitting: "Sending…",
     confirmTitle: "Send for approval?",
     confirmBody: "Meta reviews the template exactly as in the preview, usually within 24 hours. It cannot be edited while in review.",
+    confirmPayment: "Set a payment method on the WhatsApp account first. Meta will not approve a template without one.",
+    confirmPaymentLink: "How to set a payment method",
     confirm: "Send for approval",
     cancel: "Cancel",
     submitted: "Sent for approval.",

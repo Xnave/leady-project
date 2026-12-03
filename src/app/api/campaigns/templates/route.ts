@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
 import { resolveStaffActor } from "@/lib/admin-decisions";
-import { campaignsEnabled, listTemplates, refreshPendingTemplates, submitTemplate } from "@/lib/campaigns/store";
+import { listTemplates, refreshPendingTemplates, submitTemplate } from "@/lib/campaigns/store";
 import { TEMPLATE_CATEGORIES, TEMPLATE_LANGUAGES, type TemplateLanguage } from "@/lib/campaigns/templates";
 import { tenantRoleOr403 } from "@/lib/tenant-role";
 
 async function gate() {
   const access = await tenantRoleOr403("manager");
-  if (access instanceof Response) return access;
-  if (!(await campaignsEnabled(access.tenantId))) return NextResponse.json({ error: "not_enabled" }, { status: 403 });
   return access;
 }
 

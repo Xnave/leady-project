@@ -1,9 +1,10 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/PageHeader";
 import { CampaignTemplates } from "@/components/campaigns/CampaignTemplates";
 import { absTime } from "@/components/crm/format";
 import { listCampaigns } from "@/lib/campaigns/manage";
-import { campaignPageAccess } from "@/lib/campaigns/page-data";
+import { templatePageAccess } from "@/lib/campaigns/page-data";
 import { campaignSendWindow, nextCampaignPass } from "@/lib/campaigns/rules";
 import { termsAccepted } from "@/lib/campaigns/settings";
 import { footerPhone, tenantWhatsAppAccount } from "@/lib/campaigns/store";
@@ -16,9 +17,10 @@ export const dynamic = "force-dynamic";
 
 /** Client campaigns add-on: campaigns (default) and templates tabs. */
 export default async function CampaignsPage({ searchParams }: { searchParams: Promise<{ tab?: string; new?: string }> }) {
-  const { tenantId, settings } = await campaignPageAccess();
   const params = await searchParams;
   const tab = params.tab === "templates" ? "templates" : "campaigns";
+  const { tenantId, settings } = await templatePageAccess();
+  if (tab === "campaigns" && !settings.enabled) redirect("/campaigns?tab=templates");
   const documentTemplate = tab === "templates" && params.new === "documents";
   const lang = await getUiLang();
   const ui = uiCopy(lang);
@@ -26,9 +28,11 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
 
   const tabs = (
     <nav className="campaign-tabs" aria-label={ui.campaigns.title}>
-      <Link href="/campaigns" className={tab === "campaigns" ? "active" : ""} aria-current={tab === "campaigns" ? "page" : undefined}>
-        {run.tabs.campaigns}
-      </Link>
+      {settings.enabled ? (
+        <Link href="/campaigns" className={tab === "campaigns" ? "active" : ""} aria-current={tab === "campaigns" ? "page" : undefined}>
+          {run.tabs.campaigns}
+        </Link>
+      ) : null}
       <Link href="/campaigns?tab=templates" className={tab === "templates" ? "active" : ""} aria-current={tab === "templates" ? "page" : undefined}>
         {run.tabs.templates}
       </Link>
@@ -54,7 +58,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
           business={{ name: tenant?.name ?? "", phone }}
           whatsappPhone={phone || null}
           startCreating={documentTemplate}
-          initialTitle={documentTemplate ? (lang === "he" ? "בקשת מסמכים" : "Document request") : ""}
+          initialTitle={documentTemplate ? "איסוף מסמכים" : ""}
           initialLanguage={documentTemplate ? "he" : undefined}
           initialBody={documentTemplate ? DOCUMENT_REQUEST_BODY : ""}
           initialExamples={documentTemplate ? [...DOCUMENT_REQUEST_EXAMPLES] : []}

@@ -1,7 +1,6 @@
 import { EnsureActiveOrg } from "@/components/EnsureActiveOrg";
 import { SidebarNav } from "@/components/SidebarNav";
 import { TopBar } from "@/components/shell/TopBar";
-import { campaignsEnabled } from "@/lib/campaigns/store";
 import { adminBypass, impersonatedTenantId, isAdminSession } from "@/lib/admin";
 import { isClerkConfigured } from "@/lib/clerk";
 import { getUiLang, getUiTheme } from "@/lib/cookies";
@@ -30,13 +29,12 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
   let planUsage: PlanUsage | null = null;
   try {
     const tenantId = await requireTenantId();
-    const [nav, shell, team, manager, clients, campaigns, usage] = await Promise.all([
+    const [nav, shell, team, manager, clients, usage] = await Promise.all([
       getNavCounts(tenantId),
       getTenantShell(tenantId),
       canManageTeamNav(tenantId),
       canManageTenant(),
       hasClientsScreen(tenantId),
-      campaignsEnabled(tenantId),
       loadPlanUsage(tenantId),
     ]);
     counts = nav;
@@ -44,7 +42,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
     showTeam = team;
     showSettings = manager;
     showClients = manager && clients;
-    showCampaigns = manager && campaigns;
+    showCampaigns = manager;
     planUsage = usage;
   } catch {
     counts = null;
