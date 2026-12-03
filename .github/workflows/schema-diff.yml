@@ -20,6 +20,7 @@ jobs:
     name: Diff against staging
     runs-on: ubuntu-latest
     environment: Preview
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -30,22 +31,11 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Exit 0 either way. A failed step still publishes a failure annotation, and
-      # GitHub then marks the pull request unstable and blocks the merge button.
       - name: Schema matches staging
         env:
           DATABASE_URL_FROM_ENV: "1"
           DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
-        run: |
-          set +e
-          pnpm db:diff:check:staging
-          code=$?
-          set -e
-          if [[ "$code" -eq 0 ]]; then
-            echo "Staging matches schema.prisma"
-          else
-            echo "::warning::Staging schema differs from schema.prisma. This does not block the merge. The SQL is above."
-          fi
+        run: pnpm db:diff:check:staging
 
   production:
     name: Diff against production
