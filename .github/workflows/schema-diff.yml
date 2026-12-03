@@ -1,10 +1,6 @@
 # Production job name must match the required ruleset check on main
-# ("Diff against production"). A staging diff is a warning annotation.
-# The staging job itself succeeds, so GitHub does not mark the pull request
-# unstable and the merge button stays available.
-#
-# Job-level continue-on-error is not enough: the check is still reported as
-# failed, and a failed check blocks the merge button even when it is not required.
+# ("Diff against production"). Staging may fail (red) but continue-on-error
+# means it does not fail the workflow or block merge — only production does.
 #
 # Secrets live on GitHub environments: Preview has STAGING_DATABASE_URL,
 # Production has PRODUCTION_DATABASE_URL.
@@ -34,6 +30,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The step may fail. The job still succeeds, and the next step records a warning.
+      # A failed job check blocks the merge button even when the check is not required.
       - name: Schema matches staging
         id: diff
         continue-on-error: true
