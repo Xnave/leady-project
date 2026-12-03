@@ -12,6 +12,8 @@ import {
   type TemplateLanguage,
 } from "@/lib/campaigns/templates";
 import type { TemplateRow } from "@/lib/campaigns/store";
+import { WhatsAppPaymentDot } from "@/components/channels/WhatsAppPaymentNote";
+import type { WhatsAppPaymentSnapshot } from "@/lib/channels/whatsapp-payment";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 
 type Copy = UiCopy["campaigns"];
@@ -35,6 +37,8 @@ export function CampaignTemplates({
   adPrefixEnabled,
   business,
   whatsappPhone,
+  paymentCopy,
+  initialPayment = null,
   startCreating = false,
   initialTitle = "",
   initialLanguage,
@@ -49,6 +53,9 @@ export function CampaignTemplates({
   business: { name: string; phone: string };
   /** Tenant's own connected number, or null when none is connected. */
   whatsappPhone: string | null;
+  paymentCopy: UiCopy["whatsappPayment"];
+  /** Last billing result saved on the WhatsApp channel. */
+  initialPayment?: WhatsAppPaymentSnapshot | null;
   /** Open the new-template form immediately, with the document-request draft. */
   startCreating?: boolean;
   initialTitle?: string;
@@ -73,6 +80,10 @@ export function CampaignTemplates({
   const [submitting, setSubmitting] = useState(false);
   const [creating, setCreating] = useState(startCreating);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [payment, setPayment] = useState<WhatsAppPaymentSnapshot | null>(initialPayment);
+  const [acting, setActing] = useState<"resend" | "delete" | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [dialogError, setDialogError] = useState<string | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const formRef = useRef<HTMLElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -84,9 +95,10 @@ export function CampaignTemplates({
   const load = useCallback(async () => {
     try {
       const res = await fetch("/api/campaigns/templates", { cache: "no-store" });
-      const data = (await res.json()) as { templates?: TemplateRow[]; error?: string };
+      const data = (await res.json()) as { templates?: TemplateRow[]; payment?: WhatsAppPaymentSnapshot | null; error?: string };
       if (!res.ok) throw new Error(data.error ?? "failed");
       setTemplates(data.templates ?? []);
+      if (data.payment !== undefined) setPayment(data.payment);
     } catch (e) {
       setError(errorText(e instanceof Error ? e.message : "failed"));
       setTemplates([]);
@@ -115,6 +127,71 @@ export function CampaignTemplates({
     if (open && !dialog.open) dialog.showModal();
     if (!open && dialog.open) dialog.close();
   }, [open]);
+
+  useEffect(() => {
+    setConfirmDelete(false);
+    setDialogError(null);
+  }, [openId]);
+
+  function replaceTemplate(next: TemplateRow) {
+    setTemplates((prev) => (prev ?? []).map((item) => (item.id === next.id ? next : item)));
+  }
+
+  async function resendOpen() {
+    if (!open || acting) return;
+    setActing("resend");
+    setError(null);
+    try {
+      const res = await fetch(`/api/campaigns/templates/${open.id}`, { method: "POST" });
+      const data = (await res.json().catch(() => ({}))) as {
+        template?: TemplateRow;
+        error?: string;
+        issues?: string[];
+        payment?: WhatsAppPaymentSnapshot | null;
+      };
+      if (data.payment !== undefined) setPayment(data.payment);
+      if (!res.ok || !data.template || data.error) {
+        if (data.template) replaceTemplate(data.template);
+        const reason = data.template?.statusReason?.trim() ?? "";
+        if (data.error === "invalid" && data.issues?.length) {
+          setDialogError(data.issues.map((issue) => copy.issues[issue as keyof Copy["issues"]] ?? issue).join(" "));
+        } else if (data.error === "submit_failed") {
+          setDialogError(reason);
+        } else {
+          setDialogError(errorText(data.error ?? "failed"));
+        }
+        return;
+      }
+      replaceTemplate(data.template);
+      setDialogError(null);
+      setNotice(copy.submitted);
+    } catch {
+      setDialogError(copy.errors.failed);
+    } finally {
+      setActing(null);
+    }
+  }
+
+  async function deleteOpen() {
+    if (!open || acting) return;
+    setActing("delete");
+    setError(null);
+    try {
+      const res = await fetch(`/api/campaigns/templates/${open.id}`, { method: "DELETE" });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setError(errorText(data.error ?? "failed"));
+        return;
+      }
+      setTemplates((prev) => (prev ?? []).filter((item) => item.id !== open.id));
+      setOpenId(null);
+      setNotice(copy.deleted);
+    } catch {
+      setError(copy.errors.failed);
+    } finally {
+      setActing(null);
+    }
+  }
 
   const draft = { title, category, language, body, examples };
   const composed = useMemo(
@@ -183,9 +260,11 @@ export function CampaignTemplates({
         template?: TemplateRow;
         error?: string;
         issues?: string[];
+        payment?: WhatsAppPaymentSnapshot | null;
       };
       if (!res.ok || !data.template) {
         // A failed submit is still saved, so the owner sees it in the list with the reason.
+        if (data.payment !== undefined) setPayment(data.payment);
         if (data.error === "submit_failed" && data.template) setTemplates((prev) => [data.template!, ...(prev ?? [])]);
         if (data.error === "invalid" && data.issues?.length) {
           setError(data.issues.map((i) => copy.issues[i as keyof Copy["issues"]] ?? i).join(" "));
@@ -300,8 +379,11 @@ export function CampaignTemplates({
       </section>
 
       {creating ? (
-      <section className="card campaign-card" ref={formRef}>
-        <h2>{copy.newTemplate}</h2>
+      <section className="card campaign-card campaign-new" ref={formRef}>
+        <header className="campaign-new-head">
+          <h2>{copy.newTemplate}</h2>
+          <WhatsAppPaymentDot payment={payment} copy={paymentCopy} lang={lang} />
+        </header>
         <div className="digest-settings-grid">
           <form
             className="stack"
@@ -363,14 +445,18 @@ export function CampaignTemplates({
               <div className="campaign-confirm" role="group" aria-label={copy.confirmTitle}>
                 <strong>{copy.confirmTitle}</strong>
                 <p className="muted">{copy.confirmBody}</p>
-                <p className="muted">{copy.confirmPayment}</p>
-                <p className="muted">
-                  {copy.confirmPaymentLink}{" "}
-                  <a href="https://business.facebook.com/latest/billing_hub/payment_methods/" target="_blank" rel="noopener noreferrer">
-                    https://business.facebook.com/latest/billing_hub/payment_methods/
-                  </a>
-                </p>
-                <p className="muted">{copy.confirmPaymentAccount}</p>
+                {payment?.status === "active" ? null : (
+                  <>
+                    <p className="muted">{copy.confirmPayment}</p>
+                    <p className="muted">
+                      {copy.confirmPaymentLink}{" "}
+                      <a href="https://business.facebook.com/latest/billing_hub/payment_methods/" target="_blank" rel="noopener noreferrer">
+                        https://business.facebook.com/latest/billing_hub/payment_methods/
+                      </a>
+                    </p>
+                    <p className="muted">{copy.confirmPaymentAccount}</p>
+                  </>
+                )}
                 <div className="field-form-actions">
                   <button type="button" className="btn" disabled={submitting} aria-busy={submitting} onClick={() => void submit()}>
                     {submitting ? copy.submitting : copy.confirm}
@@ -437,7 +523,33 @@ export function CampaignTemplates({
               {open.text || open.body}
             </p>
             {open.footer ? <p className="muted">{open.footer}</p> : null}
-            {open.statusReason ? <p className="campaign-error">{open.statusReason}</p> : null}
+            {(dialogError ?? open.statusReason) ? (
+              <p className="campaign-error">{dialogError ?? open.statusReason}</p>
+            ) : null}
+            {open.status === "FAILED" ? (
+              <div className="field-form-actions">
+                {confirmDelete ? (
+                  <>
+                    <p className="muted">{copy.deleteConfirm}</p>
+                    <button type="button" className="btn" disabled={acting !== null} aria-busy={acting === "delete"} onClick={() => void deleteOpen()}>
+                      {copy.deleteTemplate}
+                    </button>
+                    <button type="button" className="btn-ghost" disabled={acting !== null} onClick={() => setConfirmDelete(false)}>
+                      {copy.cancel}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" className="btn" disabled={acting !== null} aria-busy={acting === "resend"} onClick={() => void resendOpen()}>
+                      {acting === "resend" ? copy.resending : copy.resend}
+                    </button>
+                    <button type="button" className="btn-secondary" disabled={acting !== null} onClick={() => setConfirmDelete(true)}>
+                      {copy.deleteTemplate}
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : null}
           </div>
         </dialog>
       ) : null}

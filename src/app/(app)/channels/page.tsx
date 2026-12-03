@@ -2,6 +2,8 @@ import {
   ChannelAgentRepliesToggle,
   TenantAgentRepliesToggle,
 } from "@/components/AgentRepliesControls";
+import { WhatsAppPaymentDot } from "@/components/channels/WhatsAppPaymentNote";
+import { whatsAppPaymentForTenant } from "@/lib/channels/whatsapp-payment";
 import { ConnectChannelButton } from "@/components/ConnectChannelButton";
 import { PageHeader } from "@/components/PageHeader";
 import { prisma } from "@/lib/db";
@@ -32,7 +34,7 @@ export default async function ChannelsPage({
   const { tenantId } = await requireTenantRoleForPage("manager");
   const lang = await getUiLang();
   const ui = uiCopy(lang);
-  const [tenant, channels] = await Promise.all([
+  const [tenant, channels, payment] = await Promise.all([
     prisma.tenant.findFirst({
       where: { id: tenantId },
       select: { agentRepliesEnabled: true },
@@ -41,6 +43,7 @@ export default async function ChannelsPage({
       where: { tenantId },
       include: { agent: true },
     }),
+    whatsAppPaymentForTenant(tenantId),
   ]);
   const ready = zernioConfigured();
   const liveWa = channels.find((ch) => ch.provider === "whatsapp" && isLiveChannel(ch));
@@ -123,10 +126,15 @@ export default async function ChannelsPage({
                   )}
                 </td>
                 <td>
-                  <span className={`badge${row.live?.enabled ? "" : " badge-warn"}`}>
-                    {row.live?.enabled
-                      ? ui.channels.statusConnected
-                      : ui.channels.statusDisconnected}
+                  <span className="channel-status">
+                    <span className={`badge${row.live?.enabled ? "" : " badge-warn"}`}>
+                      {row.live?.enabled
+                        ? ui.channels.statusConnected
+                        : ui.channels.statusDisconnected}
+                    </span>
+                    {row.provider === "whatsapp" ? (
+                      <WhatsAppPaymentDot payment={payment} copy={ui.whatsappPayment} lang={lang} />
+                    ) : null}
                   </span>
                 </td>
                 <td className="muted">

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveStaffActor } from "@/lib/admin-decisions";
 import { listTemplates, refreshPendingTemplates, submitTemplate } from "@/lib/campaigns/store";
+import { whatsAppPaymentForTenant } from "@/lib/channels/whatsapp-payment";
 import { TEMPLATE_CATEGORIES, TEMPLATE_LANGUAGES, type TemplateLanguage } from "@/lib/campaigns/templates";
 import { tenantRoleOr403 } from "@/lib/tenant-role";
 
@@ -13,7 +14,11 @@ export async function GET() {
   const access = await gate();
   if (access instanceof Response) return access;
   await refreshPendingTemplates(access.tenantId);
-  return NextResponse.json({ templates: await listTemplates(access.tenantId) });
+  const [templates, payment] = await Promise.all([
+    listTemplates(access.tenantId),
+    whatsAppPaymentForTenant(access.tenantId),
+  ]);
+  return NextResponse.json({ templates, payment });
 }
 
 const ERROR_STATUS = {
@@ -45,14 +50,15 @@ export async function POST(req: Request) {
       language,
     },
   });
+  const payment = await whatsAppPaymentForTenant(access.tenantId);
   if (!result.ok) {
     const body =
       result.error === "invalid"
-        ? { error: "invalid", issues: result.issues }
+        ? { error: "invalid", issues: result.issues, payment }
         : result.error === "submit_failed"
-          ? { error: "submit_failed", template: result.template }
-          : { error: result.error };
+          ? { error: "submit_failed", template: result.template, payment }
+          : { error: result.error, payment };
     return NextResponse.json(body, { status: ERROR_STATUS[result.error] });
   }
-  return NextResponse.json({ template: result.template });
+  return NextResponse.json({ template: result.template, payment });
 }

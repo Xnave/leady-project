@@ -13,6 +13,7 @@ import { absTime, initials, relTime } from "@/components/crm/format";
 import type { LeadViewDTO } from "@/lib/crm/view";
 import type { CaseDocRow, CaseFileLog, CaseWave, ClientCaseDTO } from "@/lib/documents/clients-view";
 import { supportedFileAccept } from "@/lib/documents/file-types";
+import { copyFor } from "@/lib/copy";
 import { documentRequestText, isDocumentRequestTemplate, whatsAppWindowClosed } from "@/lib/documents/request-template";
 import { isSendable } from "@/lib/campaigns/templates";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
@@ -138,7 +139,8 @@ function RequestSheet({ data, ui, initialDocTypes, onClose, onDone }: {
   const ref = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<string[]>(initialDocTypes);
-  const [note, setNote] = useState("");
+  const [draftKey, setDraftKey] = useState(initialDocTypes.join("\0"));
+  const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [templateId, setTemplateId] = useState("");
   const [templates, setTemplates] = useState<{ id: string; title: string; body: string; text: string }[] | null>(null);
@@ -176,13 +178,22 @@ function RequestSheet({ data, ui, initialDocTypes, onClose, onDone }: {
     return () => window.removeEventListener("focus", onFocus);
   }, [loadTemplates]);
   const chosen = templates?.find((item) => item.id === templateId) ?? null;
-  const documents = picked
+  const labels = picked
     .map((type) => data.catalog.find((item) => item.docType === type)?.ask)
-    .filter((label): label is string => Boolean(label))
-    .join(", ");
+    .filter((label): label is string => Boolean(label));
+  const documents = labels.join(", ");
+  const generated = labels.length
+    ? copyFor(data.replyLang).chat.documents.requestFiles(labels, "")
+    : "";
+  const pickedKey = picked.join("\0");
+  if (draftKey !== pickedKey) {
+    setDraftKey(pickedKey);
+    setDraft(null);
+  }
+  const message = draft ?? generated;
   const preview = chosen
     ? documentRequestText(chosen.text || chosen.body, chosen.body, data.name, documents || "…")
-    : documents;
+    : "";
   const items = data.catalog.filter((item) =>
     !query.trim() || item.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -197,8 +208,7 @@ function RequestSheet({ data, ui, initialDocTypes, onClose, onDone }: {
     setBusy(true);
     const ok = await post(`/api/leads/${data.leadId}/documents/request`, {
       docTypes: picked,
-      note: templateId ? "" : note,
-      ...(templateId ? { templateId } : {}),
+      ...(templateId ? { templateId } : { text: message.trim() }),
     });
     setBusy(false);
     onDone(ok);
@@ -244,11 +254,23 @@ function RequestSheet({ data, ui, initialDocTypes, onClose, onDone }: {
           </select>
         </label>
         {templates && templates.length === 0 ? <p className="muted cl-sheet-hint">{t.requestTemplateEmpty}</p> : null}
-        {preview ? (
+        {chosen && preview ? (
           <div className="cl-template-preview">
             <p className="muted">{t.requestPreview}</p>
             <p>{preview}</p>
           </div>
+        ) : null}
+        {!chosen && generated ? (
+          <label className="cl-template-preview">
+            <span className="muted">{t.requestPreview}</span>
+            <textarea
+              rows={6}
+              value={message}
+              maxLength={4000}
+              dir={data.replyLang === "he" ? "rtl" : "ltr"}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          </label>
         ) : null}
         <label className="cl-search-field">
           <span className="sr-only">{t.requestSearch}</span>
@@ -288,15 +310,10 @@ function RequestSheet({ data, ui, initialDocTypes, onClose, onDone }: {
             </fieldset>
           ))}
         </div>
-        <label className="cl-field">
-          <span>{t.requestNote}</span>
-          <textarea rows={2} value={note} maxLength={500} placeholder={t.requestNotePlaceholder} disabled={Boolean(templateId)} onChange={(event) => setNote(event.target.value)} />
-        </label>
-        {templateId ? <p className="muted cl-sheet-hint">{t.requestNoteSkipped}</p> : null}
       </div>
       <footer className="cl-sheet-foot">
         <button type="button" className="btn-secondary" onClick={() => ref.current?.close()}>{t.cancel}</button>
-        <button type="button" className="btn" disabled={!picked.length || busy || (windowClosed && !templateId)} aria-busy={busy} onClick={() => void send()}>
+        <button type="button" className="btn" disabled={!picked.length || busy || (windowClosed && !templateId) || (!templateId && !message.trim())} aria-busy={busy} onClick={() => void send()}>
           {fillUi(t.requestSend, { n: picked.length })}
         </button>
       </footer>

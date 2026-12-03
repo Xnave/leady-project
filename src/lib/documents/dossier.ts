@@ -3567,6 +3567,8 @@ export async function requestDocuments(opts: {
   leadId: string;
   docTypes: string[];
   note: string;
+  /** Edited free-text message. When set, this is what the lead receives. */
+  text?: string;
   lang: "en" | "he";
   /** Set when the 24h window is closed, or when the advisor picked a template. */
   templateId?: string;
@@ -3605,7 +3607,7 @@ export async function requestDocuments(opts: {
     if (!sent.ok) return sent;
     text = sent.text;
   } else {
-    text = copyFor(opts.lang).chat.documents.requestFiles(labels, opts.note.trim());
+    text = opts.text?.trim() || copyFor(opts.lang).chat.documents.requestFiles(labels, opts.note.trim());
     const sent = await sendDocumentsMessage({
       tenantId: opts.tenantId,
       leadId: opts.leadId,

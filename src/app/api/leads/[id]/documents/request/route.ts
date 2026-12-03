@@ -8,6 +8,7 @@ import { tenantRoleOr403 } from "@/lib/tenant-role";
 const Body = z.object({
   docTypes: z.array(z.string().min(1).max(80)).min(1).max(20),
   note: z.string().max(500).default(""),
+  text: z.string().max(4000).optional(),
   templateId: z.string().min(1).max(80).optional(),
 });
 

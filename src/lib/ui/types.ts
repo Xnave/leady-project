@@ -172,6 +172,16 @@ export type UiCopy = {
     agentRepliesCol: string;
     agentRepliesSaveFailed: string;
   };
+  /** Last WhatsApp billing result saved on the channel. Shared by templates and channels. */
+  whatsappPayment: {
+    active: string;
+    missing: string;
+    unpaid: string;
+    failed: string;
+    unknown: string;
+    noAttempt: string;
+    attemptAt: string;
+  };
   demo: {
     testCustomerName: string;
     leadProfile: string;
@@ -851,8 +861,6 @@ export type UiCopy = {
       requestHint: string;
       requestSearch: string;
       requestOpen: string;
-      requestNote: string;
-      requestNotePlaceholder: string;
       requestSend: string;
       requestTemplate: string;
       requestTemplateFree: string;
@@ -860,7 +868,6 @@ export type UiCopy = {
       requestTemplateNew: string;
       requestTemplateEmpty: string;
       requestPreview: string;
-      requestNoteSkipped: string;
       requestNone: string;
       requestSent: string;
       returnTitle: string;
@@ -1101,6 +1108,11 @@ export type UiCopy = {
     submitted: string;
     refresh: string;
     close: string;
+    resend: string;
+    resending: string;
+    deleteTemplate: string;
+    deleteConfirm: string;
+    deleted: string;
     submittedBy: string;
     status: Record<"DRAFT" | "PENDING" | "APPROVED" | "REJECTED" | "IN_APPEAL" | "PAUSED" | "DISABLED" | "PENDING_DELETION" | "FAILED", string>;
     issues: Record<
@@ -1116,7 +1128,7 @@ export type UiCopy = {
       | "document_list_required",
       string
     >;
-    errors: Record<"not_enabled" | "terms_required" | "no_whatsapp" | "provider_unavailable" | "submit_failed" | "failed", string>;
+    errors: Record<"not_enabled" | "terms_required" | "no_whatsapp" | "provider_unavailable" | "submit_failed" | "not_failed" | "in_use" | "not_found" | "failed", string>;
     run: {
       tabs: { campaigns: string; templates: string };
       listTitle: string;

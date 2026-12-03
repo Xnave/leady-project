@@ -262,17 +262,33 @@ export async function sendWhatsAppTemplate(opts: {
   template: { name: string; language: string };
   params: string[];
 }): Promise<{ conversationId: string }> {
-  const res = await zernio<{ data?: { conversationId?: string } }>("/inbox/conversations", {
-    method: "POST",
-    body: JSON.stringify({
-      accountId: opts.accountId,
-      participantId: opts.phone.replace(/\D/g, ""),
-      templateName: opts.template.name,
-      templateLanguage: opts.template.language,
-      templateParams: opts.params,
-    }),
-  });
-  return { conversationId: res.data?.conversationId ?? "" };
+  try {
+    const res = await zernio<{ data?: { conversationId?: string } }>("/inbox/conversations", {
+      method: "POST",
+      body: JSON.stringify({
+        accountId: opts.accountId,
+        participantId: opts.phone.replace(/\D/g, ""),
+        templateName: opts.template.name,
+        templateLanguage: opts.template.language,
+        templateParams: opts.params,
+      }),
+    });
+    void noteTemplateBilling(opts.accountId, "active", opts.template.name);
+    return { conversationId: res.data?.conversationId ?? "" };
+  } catch (err) {
+    const { noteChannelTemplateAttempt, whatsAppPaymentSignal } = await import("@/lib/channels/whatsapp-payment");
+    const signal = whatsAppPaymentSignal(err);
+    const raw = (signal?.detail || (err instanceof Error ? err.message : String(err))).replace(/^Zernio \d+:\s*/, "").trim();
+    void noteChannelTemplateAttempt(opts.accountId, raw ? `${opts.template.name}: ${raw}` : opts.template.name, signal?.status ?? "missing").catch(() => undefined);
+    throw err;
+  }
+}
+
+/** Records the billing result on the channel. A bookkeeping failure never changes the send. */
+function noteTemplateBilling(accountId: string, status: "active" | "missing" | "unpaid", detail: string): void {
+  void import("@/lib/channels/whatsapp-payment")
+    .then((mod) => mod.rememberWhatsAppPayment(accountId, status, detail))
+    .catch(() => undefined);
 }
 
 export type ZernioWhatsAppTemplate = {

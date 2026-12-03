@@ -8,6 +8,7 @@ import { templatePageAccess } from "@/lib/campaigns/page-data";
 import { campaignSendWindow, nextCampaignPass } from "@/lib/campaigns/rules";
 import { termsAccepted } from "@/lib/campaigns/settings";
 import { footerPhone, tenantWhatsAppAccount } from "@/lib/campaigns/store";
+import { whatsAppPaymentForTenant } from "@/lib/channels/whatsapp-payment";
 import { DOCUMENT_REQUEST_BODY, DOCUMENT_REQUEST_EXAMPLES } from "@/lib/documents/request-template";
 import { getUiLang } from "@/lib/cookies";
 import { prisma } from "@/lib/db";
@@ -40,9 +41,10 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
   );
 
   if (tab === "templates") {
-    const [account, tenant] = await Promise.all([
+    const [account, tenant, payment] = await Promise.all([
       tenantWhatsAppAccount(tenantId),
       prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
+      whatsAppPaymentForTenant(tenantId),
     ]);
     // Same number in "Sent from" and in the template footer that Meta receives.
     const phone = footerPhone(account);
@@ -57,6 +59,8 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
           adPrefixEnabled={settings.adPrefixEnabled}
           business={{ name: tenant?.name ?? "", phone }}
           whatsappPhone={phone || null}
+          paymentCopy={ui.whatsappPayment}
+          initialPayment={payment}
           startCreating={documentTemplate}
           initialTitle={documentTemplate ? "איסוף מסמכים" : ""}
           initialLanguage={documentTemplate ? "he" : undefined}
