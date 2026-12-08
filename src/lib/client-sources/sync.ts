@@ -45,6 +45,8 @@ export type SyncStore = {
   leadIdsByPhone(phones: string[]): Promise<Map<string, string>>;
   /** Which of these external ids are already stored for this source. */
   existingExternalIds(externalIds: string[]): Promise<Set<string>>;
+  /** Stored phoneStatus by external id (for freeze repair of invalid/missing phones). */
+  phoneStatusByExternalId(externalIds: string[]): Promise<Map<string, string>>;
 };
 
 export type SyncCounts = {
@@ -236,8 +238,13 @@ export async function syncPage(input: SyncPageInput): Promise<SyncPageResult> {
   }
 
   if (!input.dryRun && input.config.freezeAfterFirstSync && rows.length) {
-    const known = await input.store.existingExternalIds(rows.map((row) => row.externalId));
-    const fresh = rows.filter((row) => !known.has(row.externalId));
+    const ids = rows.map((row) => row.externalId);
+    const known = await input.store.existingExternalIds(ids);
+    const statuses = await input.store.phoneStatusByExternalId(ids);
+    // Freeze keeps the first snapshot, but still writes when we can fix a bad/missing phone.
+    const fresh = rows.filter(
+      (row) => !known.has(row.externalId) || (statuses.get(row.externalId) !== "ok" && row.phoneStatus === "ok"),
+    );
     counts.skipped += rows.length - fresh.length;
     rows.length = 0;
     rows.push(...fresh);

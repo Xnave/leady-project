@@ -28,6 +28,13 @@ export type SyncMode = "full" | "incremental";
 export type SyncStats = SyncCounts & { duplicatePhone: number; mode: SyncMode; complete: boolean };
 
 /** What screens and API responses may see. No credentials, ever. */
+export type ContactPreview = {
+  id: string;
+  name: string;
+  phone: string;
+  phoneStatus: string;
+};
+
 export type PublicClientSource = {
   id: string;
   tenantId: string;
@@ -40,6 +47,8 @@ export type PublicClientSource = {
   lastSyncAt: string | null;
   lastSyncStats: Partial<SyncStats>;
   contactCount: number;
+  /** First synced contacts so the owner can see who is in this source. */
+  sampleContacts: ContactPreview[];
   credentialKeys: string[];
   /** Whether credentials are saved; the secret itself is never returned. */
   hasCredentials: boolean;
@@ -47,7 +56,7 @@ export type PublicClientSource = {
 
 type SourceRow = Prisma.ClientSourceGetPayload<object>;
 
-function publicSource(row: SourceRow, contactCount: number): PublicClientSource {
+function publicSource(row: SourceRow, contactCount: number, sampleContacts: ContactPreview[] = []): PublicClientSource {
   const connector = getConnector(row.kind);
   return {
     id: row.id,
@@ -61,31 +70,56 @@ function publicSource(row: SourceRow, contactCount: number): PublicClientSource 
     lastSyncAt: row.lastSyncAt?.toISOString() ?? null,
     lastSyncStats: (row.lastSyncStats ?? {}) as Partial<SyncStats>,
     contactCount,
+    sampleContacts,
     credentialKeys: connector?.credentialFields.map((f) => f.key) ?? [],
     hasCredentials: Boolean(row.credentialsEnc),
   };
 }
 
+const SAMPLE_CONTACTS = 8;
+
 export async function listClientSources(tenantId: string): Promise<PublicClientSource[]> {
   const rows = await prisma.clientSource.findMany({ where: { tenantId }, orderBy: { createdAt: "asc" } });
   if (!rows.length) return [];
-  const counts = await prisma.contact.groupBy({
-    by: ["sourceId"],
-    where: { tenantId, sourceId: { in: rows.map((r) => r.id) } },
-    _count: { _all: true },
-  });
+  const sourceIds = rows.map((r) => r.id);
+  const [counts, ...samplePages] = await Promise.all([
+    prisma.contact.groupBy({
+      by: ["sourceId"],
+      where: { tenantId, sourceId: { in: sourceIds } },
+      _count: { _all: true },
+    }),
+    ...sourceIds.map((sourceId) =>
+      prisma.contact.findMany({
+        where: { tenantId, sourceId },
+        orderBy: { createdAt: "desc" },
+        take: SAMPLE_CONTACTS,
+        select: { id: true, name: true, phone: true, phoneStatus: true },
+      }),
+    ),
+  ]);
   const bySource = new Map(counts.map((c) => [c.sourceId, c._count._all]));
-  return rows.map((r) => publicSource(r, bySource.get(r.id) ?? 0));
+  const samplesBySource = new Map(
+    sourceIds.map((id, i) => [
+      id,
+      (samplePages[i] ?? []).map((c) => ({ id: c.id, name: c.name, phone: c.phone, phoneStatus: c.phoneStatus })),
+    ]),
+  );
+  return rows.map((r) => publicSource(r, bySource.get(r.id) ?? 0, samplesBySource.get(r.id) ?? []));
 }
 
 export async function hasClientSources(tenantId: string): Promise<boolean> {
   return (await prisma.clientSource.count({ where: { tenantId } })) > 0;
 }
 
-/** Load saved connector credentials for a tenant. Callers must never return these to a client. */
+/**
+ * Credentials for the oldest source of this kind (documents / Smart NPV).
+ * Callers must never return these to a client. Prefer an explicit sourceId when
+ * a tenant has more than one row of the same kind.
+ */
 export async function loadClientSourceCredentials(tenantId: string, kind: string): Promise<unknown | null> {
   const row = await prisma.clientSource.findFirst({
     where: { tenantId, kind },
+    orderBy: { createdAt: "asc" },
     select: { credentialsEnc: true },
   });
   if (!row?.credentialsEnc) return null;
@@ -94,12 +128,16 @@ export async function loadClientSourceCredentials(tenantId: string, kind: string
 
 /** Check credential presence without decrypting or returning the secret. */
 export async function hasClientSourceCredentials(tenantId: string, kind: string): Promise<boolean> {
-  return (await prisma.clientSource.count({
-    where: { tenantId, kind, credentialsEnc: { not: "" } },
-  })) > 0;
+  return (
+    (await prisma.clientSource.count({
+      where: { tenantId, kind, credentialsEnc: { not: "" } },
+    })) > 0
+  );
 }
 
 export type SaveSourceInput = {
+  /** When set, update this source. When omitted, create a new row (same kind allowed). */
+  id?: string;
   kind: string;
   label?: string;
   /** Omit to keep the stored credentials (config-only edit). */
@@ -107,14 +145,14 @@ export type SaveSourceInput = {
   config?: unknown;
 };
 
-export type SaveSourceError = "unknown_kind" | "bad_credentials" | "bad_config" | "credentials_required";
+export type SaveSourceError = "unknown_kind" | "bad_credentials" | "bad_config" | "credentials_required" | "not_found";
 
 function configError(err: unknown): string {
   if (err instanceof ZodError) return err.issues.map((i) => `${i.path.join(".") || "config"}: ${i.message}`).join("; ");
   return err instanceof Error ? err.message : "bad_config";
 }
 
-/** Create or replace the tenant's source of this kind. Validates credentials and config with the connector. */
+/** Create a source, or update one by id. Multiple sources of the same kind are allowed. */
 export async function saveClientSource(
   tenantId: string,
   input: SaveSourceInput,
@@ -136,7 +174,10 @@ export async function saveClientSource(
     credentialsEnc = encryptSecret(JSON.stringify(parsed.data));
   }
 
-  const existing = await prisma.clientSource.findUnique({ where: { tenantId_kind: { tenantId, kind: input.kind } } });
+  const existing = input.id
+    ? await prisma.clientSource.findFirst({ where: { id: input.id, tenantId } })
+    : null;
+  if (input.id && !existing) return { error: "not_found" };
   if ((!existing || !existing.credentialsEnc) && credentialsEnc === undefined) return { error: "credentials_required" };
 
   const data = {
@@ -145,12 +186,29 @@ export async function saveClientSource(
     ...(credentialsEnc !== undefined ? { credentialsEnc, status: "idle", lastError: "" } : {}),
   };
   const row = existing
-    ? await prisma.clientSource.update({ where: { id: existing.id }, data })
+    ? await prisma.clientSource.update({
+        where: { id: existing.id },
+        data: {
+          ...data,
+          // Kind is fixed after create so campaigns/contacts stay on the same connector.
+        },
+      })
     : await prisma.clientSource.create({
         data: { tenantId, kind: input.kind, credentialsEnc: credentialsEnc!, syncSince: new Date(), ...data },
       });
   const count = await prisma.contact.count({ where: { tenantId, sourceId: row.id } });
   return { source: publicSource(row, count) };
+}
+
+/** Drop a source and its contacts. Campaign sends keep their phone rows (contactId set null). */
+export async function deleteClientSource(
+  tenantId: string,
+  sourceId: string,
+): Promise<{ ok: true } | { error: "not_found" }> {
+  const row = await prisma.clientSource.findFirst({ where: { id: sourceId, tenantId }, select: { id: true } });
+  if (!row) return { error: "not_found" };
+  await prisma.clientSource.delete({ where: { id: row.id } });
+  return { ok: true };
 }
 
 type LoadedSource = {
@@ -196,6 +254,15 @@ export function prismaSyncStore(tenantId: string, sourceId: string): SyncStore {
         select: { externalId: true },
       });
       return new Set(rows.map((r) => r.externalId));
+    },
+
+    async phoneStatusByExternalId(externalIds) {
+      if (!externalIds.length) return new Map<string, string>();
+      const rows = await prisma.contact.findMany({
+        where: { tenantId, sourceId, externalId: { in: externalIds } },
+        select: { externalId: true, phoneStatus: true },
+      });
+      return new Map(rows.map((r) => [r.externalId, r.phoneStatus]));
     },
 
     async upsertContacts(rows: ContactUpsert[]) {

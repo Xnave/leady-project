@@ -7,23 +7,39 @@ Client campaigns PR 2 (ClickUp `z8rp3ff7x5`). A tenant's **own CRM** is synced i
 | Piece | Where |
 | --- | --- |
 | Connector interface | `src/lib/client-sources/types.ts` |
-| Registered connectors | `src/lib/client-sources/registry.ts` (Smart NPV; plus `fake` outside production) |
+| Registered connectors | `src/lib/client-sources/registry.ts` (Smart NPV, HTTP JSON; plus `fake` outside production) |
 | Smart NPV connector | `src/lib/client-sources/smartnpv.ts` (field catalog, paging, deal date). HTTP goes through `fetchSmartClientList` in `src/lib/documents/smart-npv.ts`, the one module that talks to Smart NPV and only to `www.snpv.co.il`. |
+| HTTP JSON connector | `src/lib/client-sources/http.ts` — `GET {baseUrl}/clients` with Bearer token. Same contract as the mock CRM (`npm run mock-crm`). |
 | Generic sync (pure, store injected) | `src/lib/client-sources/sync.ts` |
 | Prisma store, encryption, public view | `src/lib/client-sources/store.ts` |
 | Inngest | `client-source-sync` (event `client-sources/sync.requested`, one step per page, one run per source) and `client-sources-hourly` (`0 * * * *`, same minute as the digest) in `src/inngest/functions.ts`. See [scheduled-jobs.md](scheduled-jobs.md). |
-| Admin screen | `/admin/client-sources/[tenantId]` (link on each tenant row in `/admin`) |
+| Tenant screen | `/client-sources` — list, add, edit, remove, test, and sync for the current business (owners/admins). Nav: מקורות לקוחות. Multiple sources per tenant are allowed, including several of the same connector kind. |
+| Admin screen | `/admin/client-sources/[tenantId]` (same UI; link on each tenant row in `/admin`) |
 | Clients tab | Not here: `/clients` is the documents screen and lists document files only ([documents.md](documents.md#clients-screen)). Contacts are a campaign audience. |
+
+A tenant may connect more than one CRM (e.g. two HTTP sources, or Smart NPV plus HTTP). Campaigns pick a specific `sourceId` or `all`. Document upload still uses the **oldest** Smart NPV source for credentials until a source is chosen explicitly.
 
 ## Adding a CRM
 
 Write a connector (`kind`, `credentialsSchema`, `credentialFields`, `parseConfig`, `authenticate`, `fetchClients`, `fieldCatalog`, `derive`) and add it to `CONNECTORS` in `registry.ts`. `Contact.mapped` is what readers use. `Contact.raw` is the CRM row when `storeRaw` is on. Mark phone keys with `phoneKey`. Test it with a fake `fetch`, like `smartnpv.test.ts`.
 
+## HTTP JSON connector
+
+Kind `http`. Credentials: `baseUrl` + `token` (Bearer). Default path `/clients`.
+
+Response shape:
+
+```json
+{ "clients": [{ "externalId": "c1", "phone": "0501234567", "name": "Dana", "fields": { "signed_at": "2020-01-15" }, "updatedAt": "2026-11-04T08:00:00.000Z" }], "nextCursor": null }
+```
+
+Query params: `cursor`, `updatedSince`, `syncSince`, `limit`. Local mock: `npm run mock-crm` (`scripts/mock-crm/`). Campaign readiness checklist: [campaign-crm-e2e.md](./campaign-crm-e2e.md).
+
 ## Credentials
 
 Stored AES-256-GCM encrypted (`src/lib/crypto.ts`) on `ClientSource.credentialsEnc`. They are decrypted only inside `store.ts` to call the connector. The Smart NPV key lives on that source. Document upload reads it from there. API responses carry `credentialKeys` (names) only. Error text is masked with `safeErrorMessage` before it is stored or returned.
 
-The Documents capability uses the tenant's Smart NPV client-source credentials for lookup and upload. Manage the connection and test it only from Admin → Client Sources; Documents settings contain document rules and test-phone behavior, not connector credentials.
+The Documents capability uses the tenant's Smart NPV client-source credentials for lookup and upload. Manage the connection from **Client sources** (`/client-sources`) or Admin → Client Sources; Documents settings contain document rules and test-phone behavior, not connector credentials.
 
 ## Smart NPV settings (per tenant, JSON on the admin screen)
 
@@ -64,7 +80,7 @@ Sessions are cached per source while a process is warm, keyed on a hash of the c
 - **incremental** (hourly cron, minute 0): clients modified since the last successful sync, minus one day, and not before `syncSince`. When that sync inserts contacts, it queues any campaign waiting on an empty audience. An empty sync does not.
 - **test** (admin): first page only, writes nothing, returns counts and field names.
 
-Connector setup, connection tests, and manual syncs are managed only from Admin → Client Sources. The Clients tab is read-only. Local manual syncs run inline so failures appear in the `npm run dev` terminal. Production manual syncs are queued through Inngest.
+Connector setup, connection tests, and manual syncs are managed from `/client-sources` (tenant) or Admin → Client Sources. The Clients tab is read-only. Local manual syncs run inline so failures appear in the `npm run dev` terminal. Production manual syncs are queued through Inngest.
 
 ## Known gaps
 

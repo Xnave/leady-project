@@ -34,7 +34,14 @@ export type EditorInitial = {
   sendGapMs?: number | null;
 };
 
-type Preview = { total: number; eligible: number; skipped: Record<string, number>; sample: string[]; costUsd: number };
+type Preview = {
+  total: number;
+  eligible: number;
+  skipped: Record<string, number>;
+  sample: string[];
+  people?: { label: string; phone: string; skipReason: string | null }[];
+  costUsd: number;
+};
 type Person = { id: string; name: string; contactId: string | null; leadId: string | null };
 
 function toLocalInput(iso: string | null): string {
@@ -740,6 +747,44 @@ export function CampaignEditor({
                   </ul>
                 </div>
               ) : null}
+              {(() => {
+                const people = preview.people ?? preview.sample.map((line) => ({ label: line, phone: "", skipReason: null as string | null }));
+                const willGet = people.filter((p) => !p.skipReason);
+                const wont = people.filter((p) => p.skipReason);
+                if (!willGet.length && !wont.length) return null;
+                return (
+                  <div className="campaign-preview-people">
+                    {willGet.length ? (
+                      <>
+                        <p className="campaign-hint">{copy.confirm.sampleWillGet}</p>
+                        <ul className="campaign-issues">
+                          {willGet.map((p) => (
+                            <li key={`ok-${p.phone || p.label}`}>
+                              {p.label}
+                              {p.phone && p.label !== p.phone ? <span className="muted"> · {p.phone}</span> : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : null}
+                    {wont.length ? (
+                      <>
+                        <p className="campaign-hint">{copy.confirm.sampleSkipped}</p>
+                        <ul className="campaign-issues">
+                          {wont.map((p) => (
+                            <li key={`skip-${p.phone || p.label}`}>
+                              {p.label}
+                              {p.phone ? <span className="muted"> · {p.phone}</span> : null}
+                              {" — "}
+                              {copy.skipReasons[p.skipReason as keyof Copy["skipReasons"]] ?? p.skipReason}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : null}
+                  </div>
+                );
+              })()}
               <p>{fillUi(copy.confirm.cost, { usd: preview.costUsd.toFixed(2) })}</p>
               <p className="muted campaign-hint">{copy.confirm.costHint}</p>
               <p className="muted campaign-hint">{copy.confirm.rulesNote}</p>

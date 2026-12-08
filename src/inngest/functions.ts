@@ -243,7 +243,16 @@ export const clientSourceSync = inngest.createFunction(
   },
   { event: "client-sources/sync.requested" },
   async ({ event, step }) => {
-    const { tenantId, sourceId, mode } = event.data as ClientSourceSyncEvent["data"];
+    const data = (event.data ?? {}) as Partial<ClientSourceSyncEvent["data"]>;
+    const tenantId = typeof data.tenantId === "string" ? data.tenantId.trim() : "";
+    const sourceId = typeof data.sourceId === "string" ? data.sourceId.trim() : "";
+    const mode = data.mode === "full" || data.mode === "incremental" ? data.mode : "incremental";
+    // Inngest Dev "Functions → Invoke" sends `{}` unless you paste event.data — fail loud.
+    if (!tenantId || !sourceId) {
+      throw new Error(
+        "client-sources/sync.requested requires event.data.tenantId and event.data.sourceId (use Events tab or Sync now, not bare Invoke)",
+      );
+    }
     const { updatedSince } = await step.run("begin", async () => {
       const { beginSourceSync } = await import("@/lib/client-sources/store");
       return beginSourceSync(tenantId, sourceId, mode);

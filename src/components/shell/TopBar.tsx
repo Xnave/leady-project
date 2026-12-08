@@ -45,6 +45,7 @@ const PAGE_ROUTES: { prefix: string; key: NavKey; group: keyof UiCopy["navGroups
   { prefix: "/clients", key: "clients", group: "workspace" },
   { prefix: "/settings/agent", key: "agent", group: "automation" },
   { prefix: "/campaigns", key: "campaigns", group: "automation" },
+  { prefix: "/client-sources", key: "clientSources", group: "automation" },
   { prefix: "/onboard", key: "setup", group: "manage" },
   { prefix: "/channels", key: "channels", group: "manage" },
   { prefix: "/settings/team", key: "team", group: "manage" },

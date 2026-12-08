@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { absTime } from "@/components/crm/format";
+import { resolveWaSendErrorUi, type WaErrorUiCopy } from "@/lib/campaigns/whatsapp-send-errors";
 import { formatPhoneDisplay } from "@/lib/leads";
 import type { UiLang } from "@/lib/ui";
 
@@ -15,6 +17,7 @@ export type RecipientRow = {
   error: string;
   sentAt: string | null;
   leadId: string | null;
+  contactId: string | null;
 };
 
 const STATUSES = ["sent", "queued", "sending", "failed", "skipped", "unknown"] as const;
@@ -45,6 +48,51 @@ function phoneText(phone: string) {
   return phone.startsWith("none:") ? "" : formatPhoneDisplay(phone);
 }
 
+function StatusCell({
+  status,
+  error,
+  skipReason,
+  statusLabels,
+  skipLabels,
+  waErrors,
+  allowLabel,
+  allowBusy,
+  onAllow,
+}: {
+  status: string;
+  error: string;
+  skipReason: string;
+  statusLabels: Record<string, string>;
+  skipLabels: Record<string, string>;
+  waErrors: WaErrorUiCopy;
+  allowLabel: string;
+  allowBusy: boolean;
+  onAllow?: () => void;
+}) {
+  const label = statusLabels[status] ?? status;
+  const skip = skipReason ? ` · ${skipLabels[skipReason] ?? skipReason}` : "";
+  const resolved =
+    (status === "failed" || status === "unknown") && error ? resolveWaSendErrorUi(error, waErrors) : null;
+  return (
+    <>
+      {resolved ? (
+        <span className="campaign-tip" tabIndex={0} data-tip={resolved.tip}>
+          {label}
+        </span>
+      ) : (
+        label
+      )}
+      {skip}
+      {resolved?.title ? <span className="muted"> · {resolved.title}</span> : null}
+      {onAllow ? (
+        <button type="button" className="btn-secondary campaign-allow" disabled={allowBusy} onClick={onAllow}>
+          {allowLabel}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 /** Recipient table with a name search and status filter kept in this browser. */
 export function CampaignRecipients({
   campaignId,
@@ -53,6 +101,8 @@ export function CampaignRecipients({
   labels,
   statusLabels,
   skipLabels,
+  waErrors,
+  allowAdd,
   empty,
   noMatches,
 }: {
@@ -62,14 +112,18 @@ export function CampaignRecipients({
   labels: { name: string; status: string; all: string; cols: { n: string; name: string; phone: string; status: string; when: string } };
   statusLabels: Record<string, string>;
   skipLabels: Record<string, string>;
+  waErrors: WaErrorUiCopy;
+  allowAdd: string;
   empty: string;
   noMatches: string;
 }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [statuses, setStatuses] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
   const [menu, setMenu] = useState(false);
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir } | null>(null);
+  const [allowBusyId, setAllowBusyId] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -136,6 +190,20 @@ export function CampaignRecipients({
     });
   }
 
+  async function allow(sendId: string) {
+    setAllowBusyId(sendId);
+    try {
+      const res = await fetch("/api/campaigns/allowlist", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sendId }),
+      });
+      if (res.ok) router.refresh();
+    } finally {
+      setAllowBusyId("");
+    }
+  }
+
   const picked = statuses.map((status) => statusLabels[status] ?? status).join(", ");
 
   return (
@@ -198,9 +266,21 @@ export function CampaignRecipients({
                     {phoneText(s.phone) || "-"}
                   </td>
                   <td>
-                    {statusLabels[s.status] ?? s.status}
-                    {s.skipReason ? ` · ${skipLabels[s.skipReason] ?? s.skipReason}` : ""}
-                    {s.status === "failed" && s.error ? <span className="muted"> · {s.error.slice(0, 80)}</span> : null}
+                    <StatusCell
+                      status={s.status}
+                      error={s.error}
+                      skipReason={s.skipReason}
+                      statusLabels={statusLabels}
+                      skipLabels={skipLabels}
+                      waErrors={waErrors}
+                      allowLabel={allowAdd}
+                      allowBusy={allowBusyId === s.id}
+                      onAllow={
+                        s.status === "skipped" && s.skipReason === "not_allowlisted"
+                          ? () => void allow(s.id)
+                          : undefined
+                      }
+                    />
                   </td>
                   <td className="muted">{s.sentAt ? absTime(s.sentAt, lang) : ""}</td>
                 </tr>

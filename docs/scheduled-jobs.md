@@ -14,6 +14,8 @@ A poll that fires while nothing is due still wakes Neon. A second environment on
 
 Both are registered only when `VERCEL_ENV=production`, or when `INNGEST_CRONS=1`. Leave that variable unset on Preview, including the `develop` branch. Preview may still have Inngest keys so turns and nudges run. It must not register these crons.
 
+Locally, put `INNGEST_CRONS=1` in `.env` and restart Next (`npm run dev`). The flag must be on the app that serves `/api/inngest`; `npm run inngest:start` alone does not register crons.
+
 | Function | Cron | What it does |
 |---|---|---|
 | `crm-digest` | `0 * * * *` | Sends the owner digest for tenants whose local hour is `digestHour`. |
@@ -38,7 +40,7 @@ There is no `campaigns-tick`. Confirm and resume send `campaigns/run.requested`.
 | `continue` (`sending`, rows still queued) | Next 15-minute slot inside the window |
 | `waiting_for_clients` | No timer |
 
-`waiting_for_clients` starts only from `client-source-sync`, and only when that sync’s `created` count is above zero and the tenant has a scheduled campaign with that wait reason. An empty audience and no scheduled campaign produce no campaign execution.
+`waiting_for_clients` starts only from `client-source-sync`, and only when that sync’s `created` count is above zero and the tenant has a scheduled campaign with that wait reason. An empty audience and no scheduled campaign produce no campaign execution. Local readiness with the HTTP mock CRM: [campaign-crm-e2e.md](./campaign-crm-e2e.md) (Inngest sync only — Admin Sync now does not wake campaigns).
 
 A row left in `sending` for 15 minutes is marked `unknown` on the next run that actually starts. That run is the next scheduled wake, not a poll.
 

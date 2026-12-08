@@ -95,7 +95,14 @@ vi.mock("./store", () => ({
 vi.mock("./engine", () => ({
   parseAudience: (a: unknown) => a,
   parseParamSpecs: (p: unknown) => p,
-  previewCampaign: async () => ({ total: 1, eligible: 1, skipped: {}, sample: ["Dana"], costUsd: 0.04 }),
+  previewCampaign: async () => ({
+    total: 1,
+    eligible: 1,
+    skipped: {},
+    sample: ["Dana · 972501234567"],
+    people: [{ label: "Dana", phone: "972501234567", skipReason: null }],
+    costUsd: 0.04,
+  }),
   freezeAudience: async (tx: { campaignSend: { createMany: (a: { data: unknown[] }) => Promise<unknown> } }) => {
     if (freezeResult) return freezeResult;
     await tx.campaignSend.createMany({ data: [{ phone: "972501111111", status: "queued" }] });

@@ -13,13 +13,14 @@ import type { UiCopy } from "@/lib/ui";
 type NavKey = keyof UiCopy["nav"];
 type NavGroupId = "workspace" | "automation" | "manage";
 
-const OWNER_ITEMS: { href: string; key: NavKey; countKey?: keyof NavCounts; group: NavGroupId }[] = [
+const OWNER_ITEMS: { href: string; key: NavKey; countKey?: keyof NavCounts; group: NavGroupId; screen?: string }[] = [
   { href: "/", key: "home", group: "workspace" },
   { href: "/inbox", key: "inbox", countKey: "inbox", group: "workspace" },
   { href: "/leads", key: "leads", countKey: "leads", group: "workspace" },
   { href: "/clients", key: "clients", countKey: "clients", group: "workspace" },
   { href: "/settings/agent", key: "agent", group: "automation" },
   { href: "/campaigns", key: "campaigns", group: "automation" },
+  { href: "/client-sources", key: "clientSources", group: "automation", screen: "campaigns" },
   { href: "/onboard", key: "setup", group: "manage" },
   { href: "/channels", key: "channels", group: "manage" },
   { href: "/settings/team", key: "team", group: "manage" },
@@ -55,6 +56,7 @@ const ICONS: Partial<Record<NavKey, ReactNode>> = {
   clients: <Icon d="M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M3 20a6 6 0 0 1 12 0M16 4h5M16 8h5M17 12h4" />,
   agent: <Icon d="M12 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8M4 21a8 8 0 0 1 16 0M18 3l1.5 1.5M20 7h1.5" />,
   campaigns: <Icon d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1M15 9a3 3 0 0 1 0 6M18 6a7 7 0 0 1 0 12" />,
+  clientSources: <Icon d="M4 6h16v4H4zM4 14h10v4H4zM16 14h4v4h-4z" />,
   documents: <Icon d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4" />,
 };
 
@@ -84,8 +86,9 @@ export function SidebarNav({
   }
 
   const ownerItems = OWNER_ITEMS.filter((item) => {
-    if (!screens) return !["team", "setup", "channels", "clients", "campaigns"].includes(item.key);
-    if (!screens.includes(item.key)) return false;
+    if (!screens) return !["team", "setup", "channels", "clients", "campaigns", "clientSources"].includes(item.key);
+    const screenKey = item.screen ?? item.key;
+    if (!screens.includes(screenKey)) return false;
     if (item.key === "clients" && !clientsConnected) return false;
     return true;
   });

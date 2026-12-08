@@ -242,12 +242,10 @@ function digits(value: string): string {
   return value.replace(/\D/g, "");
 }
 
-/** Remember one audience phone on the tenant test list. The caller sends an id, not the number. */
-export async function allowAudiencePhone(
+async function resolveAudiencePhone(
   tenantId: string,
   who: { contactId?: string | null; leadId?: string | null },
-): Promise<{ ok: true } | { error: "not_found" | "no_phone" }> {
-  let phone = "";
+): Promise<{ phone: string } | { error: "not_found" | "no_phone" }> {
   if (who.contactId) {
     const row = await prisma.contact.findFirst({
       where: { id: who.contactId, tenantId },
@@ -255,29 +253,64 @@ export async function allowAudiencePhone(
     });
     if (!row) return { error: "not_found" };
     if (row.phoneStatus !== "ok") return { error: "no_phone" };
-    phone = digits(row.phone);
-  } else if (who.leadId) {
+    const phone = digits(row.phone);
+    return phone.length >= 10 ? { phone } : { error: "no_phone" };
+  }
+  if (who.leadId) {
     const row = await prisma.lead.findFirst({
       where: { id: who.leadId, tenantId },
       select: { externalUserId: true, fields: true, channel: { select: { provider: true } } },
     });
     if (!row) return { error: "not_found" };
     const fromWhatsApp = row.channel.provider === "whatsapp" ? digits(row.externalUserId) : "";
-    if (fromWhatsApp.length >= 10) phone = fromWhatsApp;
+    if (fromWhatsApp.length >= 10) return { phone: fromWhatsApp };
+    const raw = (row.fields as { phone?: unknown } | null)?.phone;
+    const normalized = normalizeClientPhone(raw, "972");
+    if (normalized.status !== "ok") return { error: "no_phone" };
+    return { phone: normalized.phone };
+  }
+  return { error: "not_found" };
+}
+
+/** Remember one audience phone on the tenant test list. The caller sends an id, not the number. */
+export async function allowAudiencePhone(
+  tenantId: string,
+  who: { contactId?: string | null; leadId?: string | null; sendId?: string | null },
+): Promise<{ ok: true; requeued?: boolean } | { error: "not_found" | "no_phone" }> {
+  const sendId = typeof who.sendId === "string" ? who.sendId : "";
+  let phone = "";
+
+  if (sendId) {
+    const send = await prisma.campaignSend.findFirst({
+      where: { id: sendId, tenantId },
+      select: { phone: true, contactId: true, leadId: true },
+    });
+    if (!send) return { error: "not_found" };
+    if (!send.phone.startsWith("none:") && digits(send.phone).length >= 10) phone = digits(send.phone);
     else {
-      const raw = (row.fields as { phone?: unknown } | null)?.phone;
-      const normalized = normalizeClientPhone(raw, "972");
-      if (normalized.status !== "ok") return { error: "no_phone" };
-      phone = normalized.phone;
+      const resolved = await resolveAudiencePhone(tenantId, { contactId: send.contactId, leadId: send.leadId });
+      if ("error" in resolved) return resolved;
+      phone = resolved.phone;
     }
-  } else return { error: "not_found" };
-  if (phone.length < 10) return { error: "no_phone" };
+  } else {
+    const resolved = await resolveAudiencePhone(tenantId, who);
+    if ("error" in resolved) return resolved;
+    phone = resolved.phone;
+  }
+
   await prisma.campaignAllowPhone.upsert({
     where: { tenantId_phone: { tenantId, phone } },
     create: { tenantId, phone },
     update: {},
   });
-  return { ok: true };
+
+  const flipped = await prisma.campaignSend.updateMany({
+    where: sendId
+      ? { id: sendId, tenantId, status: "skipped", skipReason: "not_allowlisted" }
+      : { tenantId, phone, status: "skipped", skipReason: "not_allowlisted" },
+    data: { status: "queued", skipReason: "", error: "" },
+  });
+  return { ok: true, requeued: flipped.count > 0 };
 }
 
 export function declarationText(lang: UiLang): string {
@@ -420,7 +453,17 @@ export async function campaignDetail(tenantId: string, id: string) {
       where: { campaignId: id, tenantId },
       orderBy: [{ sentAt: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }],
       take: 5000,
-      select: { id: true, name: true, phone: true, status: true, skipReason: true, error: true, sentAt: true, leadId: true },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        status: true,
+        skipReason: true,
+        error: true,
+        sentAt: true,
+        leadId: true,
+        contactId: true,
+      },
     }),
   ]);
   const metrics = emptyMetrics();

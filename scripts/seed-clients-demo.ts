@@ -293,11 +293,11 @@ function assertLocalDatabase() {
   // CRM contacts for two clients, keyed by the same Smart NPV uuid as their file,
   // so the file shows CRM details. Campaign contacts are not listed on this screen.
   // A Smart NPV source with no key: nothing can be synced from it, it only labels the contacts.
-  const source = await prisma.clientSource.upsert({
-    where: { tenantId_kind: { tenantId, kind: "smartnpv" } },
-    update: {},
-    create: { tenantId, kind: "smartnpv", label: "Smart NPV", credentialsEnc: "", status: "ok", lastSyncAt: new Date() },
-  });
+  const source =
+    (await prisma.clientSource.findFirst({ where: { tenantId, kind: "smartnpv" }, orderBy: { createdAt: "asc" } })) ??
+    (await prisma.clientSource.create({
+      data: { tenantId, kind: "smartnpv", label: "Smart NPV", credentialsEnc: "", status: "ok", lastSyncAt: new Date() },
+    }));
   await prisma.contact.deleteMany({ where: { tenantId, OR: [{ externalId: { startsWith: "smart-" } }, { externalId: { startsWith: "seed-" } }] } });
   const linked = await prisma.lead.findMany({ where: { tenantId, externalUserId: { in: ["seed-docs-972521234567", "seed-docs-972547771203"] } } });
   for (const [i, lead] of linked.entries()) {

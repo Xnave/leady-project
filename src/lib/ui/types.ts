@@ -68,6 +68,7 @@ export type UiCopy = {
     clients: string;
     documents: string;
     campaigns: string;
+    clientSources: string;
   };
   langToggle: { he: string; en: string; uiLanguage: string };
   themeToggle: { appearance: string; system: string; light: string; dark: string; warm: string };
@@ -785,12 +786,32 @@ export type UiCopy = {
     confidence: Record<"high" | "medium_high" | "medium" | "low", string>;
     admin: {
       title: string;
+      /** Back from a tenant's sources to the admin index of sources. */
       back: string;
+      /** Back from the sources index to /admin. */
+      backAdmin: string;
       blurb: string;
+      indexTitle: string;
+      indexBlurb: string;
+      indexEmpty: string;
+      colTenant: string;
+      colSources: string;
+      colName: string;
+      colContacts: string;
+      colLastSync: string;
+      noSources: string;
+      open: string;
       sources: string;
       empty: string;
+      /** Header / empty CTA: add another CRM source. */
       connect: string;
       edit: string;
+      cancel: string;
+      remove: string;
+      removing: string;
+      removed: string;
+      /** "{name}" */
+      removeConfirm: string;
       kind: string;
       label: string;
       labelHint: string;
@@ -820,7 +841,12 @@ export type UiCopy = {
       never: string;
       lastError: string;
       contacts: string;
-      errors: Record<"unknown_kind" | "bad_credentials" | "bad_config" | "credentials_required" | "bad_json" | "failed", string>;
+      sampleTitle: string;
+      sampleMore: string;
+      phoneOk: string;
+      phoneBad: string;
+      phoneMissing: string;
+      errors: Record<"unknown_kind" | "bad_credentials" | "bad_config" | "credentials_required" | "not_found" | "bad_json" | "failed", string>;
     };
     page: {
       title: string;
@@ -1274,6 +1300,35 @@ export type UiCopy = {
         string
       >;
       sendStatuses: Record<"queued" | "sending" | "sent" | "failed" | "skipped" | "unknown", string>;
+      /**
+       * WhatsApp / Zernio delivery error codes → short title + tooltip.
+       * See https://zernio.com/whatsapp/errors
+       */
+      waErrors: {
+        unknown: string;
+        codes: Record<
+          | "10"
+          | "190"
+          | "500"
+          | "131021"
+          | "131026"
+          | "131030"
+          | "131031"
+          | "131047"
+          | "131048"
+          | "131049"
+          | "131051"
+          | "131052"
+          | "131053"
+          | "132000"
+          | "132001"
+          | "132007"
+          | "132015"
+          | "132016"
+          | "receiver_incapable",
+          { title: string; tip: string }
+        >;
+      };
       form: {
         name: string;
         template: string;
@@ -1329,6 +1384,8 @@ export type UiCopy = {
         recipientsOf: string;
         skippedTitle: string;
         sample: string;
+        sampleWillGet: string;
+        sampleSkipped: string;
         /** "${usd}" */
         cost: string;
         costHint: string;
@@ -1346,7 +1403,14 @@ export type UiCopy = {
       };
       /** Owner responsibility declaration. Versioned in DECLARATION_VERSION; change both together. */
       declaration: string;
-      actions: { pause: string; resume: string; cancel: string; cancelConfirm: string };
+      actions: {
+        pause: string;
+        resume: string;
+        cancel: string;
+        cancelConfirm: string;
+        runNow: string;
+        running: string;
+      };
       detail: {
         metrics: string;
         recent: string;
@@ -1363,6 +1427,8 @@ export type UiCopy = {
         filterAll: string;
         cols: { n: string; name: string; phone: string; status: string; when: string };
         noMatches: string;
+        /** Short button next to not_allowlisted skips. */
+        allowAdd: string;
         lastRun: string;
         lastRunHint: string;
         /** "{sec}" */
@@ -1388,13 +1454,28 @@ export type UiCopy = {
         | "bad_transition"
         | "bad_audience"
         | "audience_too_large"
+        | "busy"
+        | "too_soon"
+        | "not_runnable"
         | "failed",
         string
       >;
     };
     admin: {
       title: string;
+      /** Back from a tenant's settings to the campaigns index. */
       back: string;
+      /** Back from the campaigns index to /admin. */
+      backAdmin: string;
+      indexTitle: string;
+      indexBlurb: string;
+      indexEmpty: string;
+      colTenant: string;
+      colAddon: string;
+      colCampaigns: string;
+      addonOn: string;
+      addonOff: string;
+      open: string;
       enabled: string;
       enabledHint: string;
       adPrefix: string;

@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { PageHeader } from "@/components/PageHeader";
 import { AdminClientSources, type ConnectorOption } from "@/components/client-sources/AdminClientSources";
 import { isAdminSession } from "@/lib/admin";
 import { listConnectors } from "@/lib/client-sources/registry";
@@ -28,14 +27,21 @@ export default async function AdminClientSourcesPage({ params }: { params: Promi
   }));
 
   return (
-    <div>
-      <PageHeader title={fillUi(ui.clientSources.admin.title, { name: tenant.name })} blurb={ui.clientSources.admin.blurb} />
-      <p>
-        <Link href="/admin" className="btn-ghost">
-          {ui.clientSources.admin.back}
-        </Link>
-      </p>
-      <AdminClientSources tenantId={tenantId} copy={ui.clientSources} lang={lang} connectors={connectors} initial={sources} />
-    </div>
+    <AdminClientSources
+      apiBase={`/api/admin/tenants/${encodeURIComponent(tenantId)}/client-sources`}
+      copy={ui.clientSources}
+      lang={lang}
+      connectors={connectors}
+      initial={sources}
+      title={fillUi(ui.clientSources.admin.title, { name: tenant.name })}
+      blurb={ui.clientSources.admin.blurb}
+      headerExtra={
+        <p>
+          <Link href="/admin" className="btn-ghost">
+            {ui.clientSources.admin.backAdmin}
+          </Link>
+        </p>
+      }
+    />
   );
 }
