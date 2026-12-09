@@ -42,7 +42,9 @@ export async function applyCampaignDeliveryFailure(event: ZernioMessageFailed): 
       },
       select: { id: true },
     });
-    if (scoped.length) ids = scoped.map((r) => r.id);
+    // Wrong/stale accountId must not fall through to every conversation match.
+    if (!scoped.length) return 0;
+    ids = scoped.map((r) => r.id);
   }
 
   const result = await prisma.campaignSend.updateMany({
@@ -101,7 +103,9 @@ export async function applyCampaignDeliverySuccess(event: ZernioMessageDelivered
       },
       select: { id: true },
     });
-    if (scoped.length) ids = scoped.map((r) => r.id);
+    // Wrong/stale accountId must not fall through to every conversation match.
+    if (!scoped.length) return 0;
+    ids = scoped.map((r) => r.id);
   }
 
   const result = await prisma.campaignSend.updateMany({

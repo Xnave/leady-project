@@ -135,6 +135,28 @@ describe("applyCampaignDeliveryFailure", () => {
     expect(n).toBe(0);
     expect(finishCampaignRun).not.toHaveBeenCalled();
   });
+
+  it("returns 0 when accountId is present but matches no template", async () => {
+    sends.push({
+      id: "s1b",
+      tenantId: "t1",
+      campaignId: "c1",
+      status: "sending",
+      error: "",
+      providerConversationId: "conv_1b",
+      accountId: "acc_real",
+    });
+    const { applyCampaignDeliveryFailure } = await import("./delivery-failure");
+    const n = await applyCampaignDeliveryFailure({
+      conversationId: "conv_1b",
+      accountId: "acc_wrong",
+      code: "131026",
+      message: "undeliverable",
+    });
+    expect(n).toBe(0);
+    expect(sends[0]).toMatchObject({ status: "sending", error: "" });
+    expect(finishCampaignRun).not.toHaveBeenCalled();
+  });
 });
 
 describe("applyCampaignDeliverySuccess", () => {
@@ -174,6 +196,24 @@ describe("applyCampaignDeliverySuccess", () => {
     });
     const { applyCampaignDeliverySuccess } = await import("./delivery-failure");
     await applyCampaignDeliverySuccess({ conversationId: "conv_3", accountId: "" });
+    expect(finishCampaignRun).not.toHaveBeenCalled();
+  });
+
+  it("returns 0 when accountId is present but matches no template", async () => {
+    sends.push({
+      id: "s4",
+      tenantId: "t1",
+      campaignId: "c1",
+      status: "sending",
+      error: "",
+      providerConversationId: "conv_4",
+      accountId: "acc_real",
+      threadRecordedAt: new Date(),
+    });
+    const { applyCampaignDeliverySuccess } = await import("./delivery-failure");
+    const n = await applyCampaignDeliverySuccess({ conversationId: "conv_4", accountId: "acc_wrong" });
+    expect(n).toBe(0);
+    expect(sends[0]).toMatchObject({ status: "sending" });
     expect(finishCampaignRun).not.toHaveBeenCalled();
   });
 });
