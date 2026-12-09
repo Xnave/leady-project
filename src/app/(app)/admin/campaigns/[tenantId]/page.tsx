@@ -33,7 +33,7 @@ export default async function AdminCampaignsPage({ params }: { params: Promise<{
       <PageHeader title={fillUi(ui.campaigns.admin.title, { name: tenant.name })} />
       <p>
         <Link href="/admin" className="btn-ghost">
-          {ui.campaigns.admin.back}
+          {ui.campaigns.admin.backAdmin}
         </Link>
       </p>
       <AdminCampaignSettings

@@ -53,6 +53,7 @@ export async function smartNpvApiKey(tenantId: string): Promise<string> {
   try {
     const row = await prisma.clientSource.findFirst({
       where: { tenantId, kind: "smartnpv" },
+      orderBy: { createdAt: "asc" },
       select: { credentialsEnc: true },
     });
     if (!row?.credentialsEnc) return "";

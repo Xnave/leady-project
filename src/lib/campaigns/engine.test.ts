@@ -169,6 +169,7 @@ function seed(opts: { declaration?: boolean; phones?: string[] } = {}) {
   db.lead = [];
   db.hitlTask = [];
   db.request = [];
+  db.message = [];
 }
 
 function contact(i: number, patch: Record<string, unknown> = {}) {
@@ -204,7 +205,11 @@ describe("sendCampaignChunk", () => {
     expect(res).toMatchObject({ sent: 3, attempted: 3, queuedLeft: 0 });
     expect(sendWhatsAppTemplate).toHaveBeenCalledTimes(3);
     expect(sendWhatsAppTemplate.mock.calls[0][0]).toMatchObject({ accountId: "acc-1", phone: "972501111111", params: ["N0"] });
-    expect(db.campaignSend.every((s) => s.status === "sent" && s.sentAt instanceof Date)).toBe(true);
+    expect(
+      db.campaignSend.every(
+        (s) => s.status === "sending" && s.sentAt instanceof Date && s.providerConversationId === "conv-1",
+      ),
+    ).toBe(true);
   });
 
   it("resolves params from live campaign.params, not the frozen row", async () => {
@@ -245,7 +250,7 @@ describe("sendCampaignChunk", () => {
     sendWhatsAppTemplate.mockRejectedValueOnce(new Error("Zernio 400: bad number"));
     const res = await sendCampaignChunk("t1", "c1", 10, NOW);
     expect(res).toMatchObject({ sent: 2, failed: 1 });
-    expect(db.campaignSend[0]).toMatchObject({ status: "failed", error: "Zernio 400: bad number", sentAt: null });
+    expect(db.campaignSend[0]).toMatchObject({ status: "failed", error: "bad number", sentAt: null });
   });
 
   it("stops claiming once the campaign is no longer sending", async () => {
@@ -275,10 +280,15 @@ describe("sendCampaignChunk", () => {
       phone: "972501111111",
       status: "sending",
       sentAt: new Date(NOW.getTime() - 60_000),
+      providerConversationId: "",
     });
     const res = await sendCampaignChunk("t1", "c1", 10, NOW);
     expect(res.sent).toBe(3);
-    expect(db.campaignSend.find((s) => s.id === "s0")?.status).toBe("sent");
+    // Accepted by Zernio; delivery webhooks flip this to sent/failed later.
+    expect(db.campaignSend.find((s) => s.id === "s0")).toMatchObject({
+      status: "sending",
+      providerConversationId: "conv-1",
+    });
   });
 
   it("sends nothing outside sending hours or for another tenant", async () => {
@@ -304,19 +314,23 @@ describe("sendCampaignChunk", () => {
     expect(sendWhatsAppTemplate).toHaveBeenCalledTimes(1);
   });
 
-  it("writes the opener after Zernio accepts it, and a dry-run writes nothing", async () => {
+  it("keeps accepted sends as sending until delivery, and a dry-run marks sent without a thread", async () => {
     db.channelConnection = [{ id: "ch", tenantId: "t1", provider: "whatsapp", enabled: true, agentId: "agent-1" }];
     db.campaignSend = [db.campaignSend[0]];
     await sendCampaignChunk("t1", "c1", 10, NOW);
-    expect(db.message).toHaveLength(1);
-    expect(db.message[0]).toMatchObject({ role: "agent", text: "hi {{1}}", providerMessageId: "campaign-s0" });
-    expect(db.campaignSend[0].threadRecordedAt).toBeInstanceOf(Date);
+    expect(db.message).toHaveLength(0);
+    expect(db.campaignSend[0]).toMatchObject({
+      status: "sending",
+      providerConversationId: "conv-1",
+    });
+    expect(db.campaignSend[0].threadRecordedAt ?? null).toBeNull();
 
     db.message = [];
     for (const lead of db.lead ?? []) lead.conversations = [];
     db.campaignSend[0].threadRecordedAt = null;
     db.campaignSend[0].status = "queued";
     db.campaignSend[0].sentAt = null;
+    db.campaignSend[0].providerConversationId = "";
     zernioConfigured.mockReturnValue(false);
     isProductionRuntime.mockReturnValue(false);
     process.env.CAMPAIGN_ALLOWLIST = "972501111111";
@@ -324,7 +338,7 @@ describe("sendCampaignChunk", () => {
     delete process.env.CAMPAIGN_ALLOWLIST;
     expect(sendWhatsAppTemplate).toHaveBeenCalledTimes(1);
     expect(db.message).toHaveLength(0);
-    expect(db.campaignSend[0].error).toBe("dry_run");
+    expect(db.campaignSend[0]).toMatchObject({ status: "sent", error: "dry_run" });
   });
 
   it("a later run copies an accepted opener that never reached the conversation", async () => {
@@ -475,6 +489,27 @@ describe("prepareCampaignRun", () => {
     expect(db.campaign[0]).toMatchObject({ status: "scheduled", waitReason: "waiting_for_clients" });
   });
 
+  it("parks a following campaign when only pending-delivery rows remain", async () => {
+    db.campaign[0].audience = { kind: "clients", sourceId: "src-1" };
+    db.campaign[0].status = "sending";
+    db.campaignSend = [
+      {
+        id: "s0",
+        tenantId: "t1",
+        campaignId: "c1",
+        phone: "972501111111",
+        status: "sending",
+        sentAt: NOW,
+        providerConversationId: "conv_pending",
+        skipReason: "",
+        error: "",
+      },
+    ];
+    db.contact = [];
+    expect(await prepareCampaignRun("t1", "c1", NOW)).toEqual({ go: false, reason: "waiting_for_clients" });
+    expect(db.campaign[0]).toMatchObject({ status: "scheduled", waitReason: "waiting_for_clients" });
+  });
+
   it("does not move a canceled campaign back to sending", async () => {
     listWhatsAppTemplates.mockImplementationOnce(async () => {
       db.campaign[0].status = "canceled";
@@ -492,6 +527,27 @@ describe("finishCampaignRun", () => {
     db.campaignSend = [{ id: "s0", tenantId: "t1", campaignId: "c1", phone: "972501111111", status: "sent", sentAt: NOW }];
     expect(await finishCampaignRun("t1", "c1")).toBe("scheduled");
     expect(db.campaign[0]).toMatchObject({ status: "scheduled", waitReason: "waiting_for_clients" });
+  });
+
+  it("parks a following campaign while recipient rows still await delivery webhooks", async () => {
+    db.campaign[0].audience = { kind: "clients", sourceId: "src-1" };
+    db.campaign[0].status = "sending";
+    db.campaignSend = [
+      {
+        id: "s0",
+        tenantId: "t1",
+        campaignId: "c1",
+        phone: "972501111111",
+        status: "sending",
+        sentAt: NOW,
+        providerConversationId: "conv_pending",
+        skipReason: "",
+        error: "",
+      },
+    ];
+    expect(await finishCampaignRun("t1", "c1")).toBe("scheduled");
+    expect(db.campaign[0]).toMatchObject({ status: "scheduled", waitReason: "waiting_for_clients" });
+    expect(db.campaignSend[0]).toMatchObject({ status: "sending", providerConversationId: "conv_pending" });
   });
 
   it("marks a frozen leads campaign done when the queue is empty", async () => {

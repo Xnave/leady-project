@@ -293,11 +293,21 @@ export async function recipientStates(
   });
 }
 
+export type PreviewPerson = {
+  label: string;
+  phone: string;
+  /** null = would receive the message. */
+  skipReason: SkipReason | null;
+};
+
 export type Preview = {
   total: number;
   eligible: number;
   skipped: Partial<Record<SkipReason, number>>;
+  /** Eligible names (legacy string list for older clients). */
   sample: string[];
+  /** First eligible + skipped people so the owner can see who is in / out. */
+  people: PreviewPerson[];
   costUsd: number;
 };
 
@@ -371,16 +381,29 @@ export async function previewCampaign(campaign: CampaignForRun, now = new Date()
   const biz = await businessName(campaign.tenantId);
   const skipped: Partial<Record<SkipReason, number>> = {};
   const sample: string[] = [];
+  const people: PreviewPerson[] = [];
   let eligible = 0;
   recipients.forEach((r, i) => {
     const reason = skipReasonFor(states[i], now) ?? (resolveParams(specs, paramWho(r, biz)) ? null : "missing_param");
-    if (reason) skipped[reason] = (skipped[reason] ?? 0) + 1;
-    else {
+    const label = r.name?.trim() || r.phone || "—";
+    if (reason) {
+      skipped[reason] = (skipped[reason] ?? 0) + 1;
+      if (people.filter((p) => p.skipReason).length < 8) people.push({ label, phone: r.phone, skipReason: reason });
+    } else {
       eligible += 1;
-      if (sample.length < 5) sample.push(r.name || r.phone);
+      const line = r.name?.trim() ? `${r.name.trim()} · ${r.phone}` : r.phone;
+      if (sample.length < 8) sample.push(line);
+      if (people.filter((p) => !p.skipReason).length < 8) people.push({ label, phone: r.phone, skipReason: null });
     }
   });
-  return { total: recipients.length, eligible, skipped, sample, costUsd: estimateCostUsd(eligible, campaign.template.category) };
+  return {
+    total: recipients.length,
+    eligible,
+    skipped,
+    sample,
+    people,
+    costUsd: estimateCostUsd(eligible, campaign.template.category),
+  };
 }
 
 async function audienceRows(campaign: CampaignForRun, now: Date): Promise<
@@ -544,14 +567,33 @@ async function pause(tenantId: string, campaignId: string, reason: string): Prom
   return changed;
 }
 
+/** Accepted by Zernio (awaiting delivery webhook) or confirmed delivered. */
+function countedTowardCeiling(sentAtGte: Date): Record<string, unknown> {
+  return {
+    sentAt: { gte: sentAtGte },
+    OR: [
+      { status: "sent" },
+      { status: "sending", providerConversationId: { not: "" } },
+    ],
+  };
+}
+
 async function sentTodayCount(tenantId: string, now: Date, tz: string): Promise<number> {
   return prisma.campaignSend.count({
-    where: { tenantId, status: "sent", sentAt: { gte: startOfZonedDay(now, tz) } },
+    where: { tenantId, ...countedTowardCeiling(startOfZonedDay(now, tz)) },
   });
 }
 
 async function sentCount(campaignId: string): Promise<number> {
-  return prisma.campaignSend.count({ where: { campaignId, status: "sent" } });
+  return prisma.campaignSend.count({
+    where: {
+      campaignId,
+      OR: [
+        { status: "sent" },
+        { status: "sending", providerConversationId: { not: "" } },
+      ],
+    },
+  });
 }
 
 /** Re-read the template's status from Meta. A template that is no longer approved pauses the campaign. */
@@ -1153,10 +1195,12 @@ export async function sendCampaignChunk(
                 template: { name: campaign.template.name, language: campaign.template.language },
                 params: params!,
               });
+          // Real sends stay `sending` until message.delivered / message.failed.
+          // Dry-run has no webhook, so it is marked sent immediately.
           await prisma.campaignSend.updateMany({
             where: { id: row.id, tenantId },
             data: {
-              status: "sent",
+              status: dryRun ? "sent" : "sending",
               sentAt: new Date(),
               providerConversationId: res.conversationId,
               error: dryRun ? "dry_run" : "",
@@ -1164,18 +1208,11 @@ export async function sendCampaignChunk(
             },
           });
           result.sent += 1;
-          if (!dryRun) {
-            try {
-              await ensureCampaignThread(tenantId, row, campaign.template.text ?? "");
-            } catch (err) {
-              console.error("[campaigns] thread", err instanceof Error ? err.message : err);
-            }
-          }
         } catch (err) {
-          const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+          const { packWaSendErrorFromUnknown } = await import("./whatsapp-send-errors");
           await prisma.campaignSend.updateMany({
             where: { id: row.id, tenantId },
-            data: { status: "failed", error: message, params: params! },
+            data: { status: "failed", error: packWaSendErrorFromUnknown(err), params: params! },
           });
           result.failed += 1;
         }
@@ -1248,10 +1285,10 @@ async function sendDueReminders(
       });
       result.sent += 1;
     } catch (err) {
-      const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+      const { packWaSendErrorFromUnknown } = await import("./whatsapp-send-errors");
       await prisma.campaignSend.updateMany({
         where: { id: row.id, tenantId },
-        data: { status: "unknown", error: message },
+        data: { status: "unknown", error: packWaSendErrorFromUnknown(err) },
       });
       result.failed += 1;
     }

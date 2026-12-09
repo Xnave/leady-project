@@ -165,10 +165,13 @@ export default async function CampaignPage({
             error: s.error,
             sentAt: s.sentAt?.toISOString() ?? null,
             leadId: s.leadId,
+            contactId: s.contactId,
           }))}
           labels={{ name: run.detail.filterName, status: run.detail.filterStatus, all: run.detail.filterAll, cols: run.detail.cols }}
           statusLabels={{ ...run.sendStatuses, sending: run.statuses.sending }}
           skipLabels={run.skipReasons}
+          waErrors={run.waErrors}
+          allowAdd={run.detail.allowAdd}
           empty={run.detail.noSends}
           noMatches={run.detail.noMatches}
         />

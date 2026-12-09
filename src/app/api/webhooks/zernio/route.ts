@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
+import { applyCampaignDeliveryFailure, applyCampaignDeliverySuccess } from "@/lib/campaigns/delivery-failure";
 import { applyTemplateStatusEvent } from "@/lib/campaigns/store";
 import { parseTemplateStatusEvent } from "@/lib/campaigns/templates";
+import { parseZernioMessageDelivered, parseZernioMessageFailed } from "@/lib/campaigns/whatsapp-send-errors";
 import { persistInboundIfNew } from "@/lib/conversations";
 import { verifyZernioSignature } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
@@ -60,8 +62,27 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, updated });
   }
 
+  const deliveryFailed = parseZernioMessageFailed(payload);
+  if (deliveryFailed) {
+    const rejected = checkSignature(req, raw);
+    if (rejected) return rejected;
+    const updated = await applyCampaignDeliveryFailure(deliveryFailed);
+    return NextResponse.json({ ok: true, campaignSendsFailed: updated });
+  }
+
+  const deliveryOk = parseZernioMessageDelivered(payload);
+  if (deliveryOk) {
+    const rejected = checkSignature(req, raw);
+    if (rejected) return rejected;
+    const updated = await applyCampaignDeliverySuccess(deliveryOk);
+    return NextResponse.json({ ok: true, campaignSendsDelivered: updated });
+  }
+
   const inbound = parseZernioMessageReceived(payload);
   if (!inbound) {
+    if (root?.event) {
+      console.log(JSON.stringify({ msg: "zernio.webhook_ignored", event: root.event }));
+    }
     return new Response("ignored", { status: 200 });
   }
 

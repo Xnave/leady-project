@@ -30,6 +30,9 @@ function memoryStore(leads: Record<string, string> = {}) {
     async existingExternalIds(ids) {
       return new Set(ids.filter((id) => contacts.has(id)));
     },
+    async phoneStatusByExternalId(ids) {
+      return new Map(ids.filter((id) => contacts.has(id)).map((id) => [id, contacts.get(id)!.phoneStatus]));
+    },
   };
   return { store, contacts };
 }
@@ -209,6 +212,17 @@ describe("keep rules", () => {
     expect(contacts.get("c2")?.name).toBe("Avi Cohen");
     expect(result.counts.created).toBe(0);
     expect(result.counts.skipped).toBe(5);
+  });
+
+  it("still repairs invalid phones when freezeAfterFirstSync is on", async () => {
+    const { store, contacts } = memoryStore();
+    await runSync(input(undefined, store, { freezeAfterFirstSync: true }));
+    expect(contacts.get("c4")?.phoneStatus).toBe("invalid");
+    const fixed = FAKE_CLIENTS.map((c) => (c.externalId === "c4" ? { ...c, phone: "0501112233" } : c));
+    const result = await runSync(input(createFakeConnector({ clients: fixed }), store, { freezeAfterFirstSync: true }));
+    expect(contacts.get("c4")).toMatchObject({ phone: "972501112233", phoneStatus: "ok" });
+    expect(result.counts.updated).toBe(1);
+    expect(result.counts.skipped).toBe(4);
   });
 });
 

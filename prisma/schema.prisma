@@ -650,8 +650,8 @@ model ClientSource {
 
   contacts Contact[]
 
-  @@unique([tenantId, kind])
   @@index([tenantId])
+  @@index([tenantId, kind])
 }
 
 /**
@@ -806,6 +806,8 @@ model Campaign {
   lastRowCount   Int?
   /// Last time the worker stopped early and why (quiet_hours, daily_ceiling), for the screen.
   waitReason    String            @default("")
+  /// Last manual or API kick (`Run now` / confirm / resume). Used to throttle rapid re-kicks.
+  lastKickAt    DateTime?
   scheduledAt   DateTime?
   confirmedAt   DateTime?
   confirmedBy   String            @default("")

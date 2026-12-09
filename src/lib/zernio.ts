@@ -86,13 +86,18 @@ export async function fetchZernioMedia(url: string): Promise<Response> {
 export class ZernioApiError extends Error {
   status: number;
   code?: string;
+  /** WhatsApp / Meta error code when present on the body (e.g. 131026). */
+  metaCode?: string;
   details?: Record<string, unknown>;
 
   constructor(status: number, body: unknown) {
     const record =
       body && typeof body === "object" ? (body as Record<string, unknown>) : undefined;
+    const nestedError =
+      record?.error && typeof record.error === "object" ? (record.error as Record<string, unknown>) : undefined;
     const message =
       (typeof record?.error === "string" && record.error) ||
+      (typeof nestedError?.message === "string" && nestedError.message) ||
       (typeof record?.message === "string" && record.message) ||
       JSON.stringify(body);
     super(`Zernio ${status}: ${message}`);
@@ -103,6 +108,13 @@ export class ZernioApiError extends Error {
       record?.details && typeof record.details === "object"
         ? (record.details as Record<string, unknown>)
         : undefined;
+    const meta =
+      nestedError?.code ??
+      record?.error_code ??
+      this.details?.code ??
+      (typeof record?.code === "number" ? record.code : undefined);
+    if (typeof meta === "number" && Number.isFinite(meta)) this.metaCode = String(meta);
+    else if (typeof meta === "string" && meta.trim()) this.metaCode = meta.trim();
   }
 }
 
@@ -301,6 +313,14 @@ export type ZernioWebhookSettings = {
   isActive?: boolean;
 };
 
+/** Events Zapidly needs on every webhook endpoint (local + production). */
+export const ZERNIO_WEBHOOK_EVENTS = [
+  "message.received",
+  "message.delivered",
+  "message.failed",
+  "whatsapp.template.status_updated",
+] as const;
+
 //for local scripts
 export async function createZernioWebhookSettings(opts: {
   name: string;
@@ -324,6 +344,34 @@ export async function createZernioWebhookSettings(opts: {
   );
   const webhook = data.webhook;
   if (!webhook?._id) throw new Error("Zernio webhook create returned no webhook");
+  return webhook;
+}
+
+//for local scripts
+export async function updateZernioWebhookSettings(opts: {
+  webhookId: string;
+  name?: string;
+  url?: string;
+  events?: string[];
+  secret?: string;
+  isActive?: boolean;
+}): Promise<ZernioWebhookSettings> {
+  const data = await zernio<{ webhook?: ZernioWebhookSettings; success?: boolean }>(
+    "/webhooks/settings",
+    {
+      method: "PUT",
+      body: JSON.stringify({
+        webhookId: opts.webhookId,
+        ...(opts.name ? { name: opts.name } : {}),
+        ...(opts.url ? { url: opts.url } : {}),
+        ...(opts.events ? { events: opts.events } : {}),
+        ...(opts.secret ? { secret: opts.secret } : {}),
+        ...(opts.isActive !== undefined ? { isActive: opts.isActive } : {}),
+      }),
+    },
+  );
+  const webhook = data.webhook;
+  if (!webhook?._id) throw new Error("Zernio webhook update returned no webhook");
   return webhook;
 }
 

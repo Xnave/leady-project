@@ -13,6 +13,8 @@ export async function campaignAccessOr403(): Promise<TenantAccess | NextResponse
 export function errorStatus(error: string): number {
   if (error === "not_found" || error === "template_not_found") return 404;
   if (error === "not_enabled") return 403;
-  if (error === "not_draft" || error === "bad_transition") return 409;
+  if (error === "not_draft" || error === "bad_transition" || error === "busy" || error === "too_soon" || error === "not_runnable") {
+    return 409;
+  }
   return 400;
 }
