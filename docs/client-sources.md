@@ -14,7 +14,8 @@ Client campaigns PR 2 (ClickUp `z8rp3ff7x5`). A tenant's **own CRM** is synced i
 | Prisma store, encryption, public view | `src/lib/client-sources/store.ts` |
 | Inngest | `client-source-sync` (event `client-sources/sync.requested`, one step per page, one run per source) and `client-sources-hourly` (`0 * * * *`, same minute as the digest) in `src/inngest/functions.ts`. See [scheduled-jobs.md](scheduled-jobs.md). |
 | CSV files | `csv-parse.ts` (reading), `csv.ts` (mapping, connector), `csv-delta.ts` (what changed), `csv-store.ts` (versions, preview, apply). See [CSV files](#csv-files). |
-| Tenant screens | `/client-sources` (list), `/client-sources/new` (choose a type, then the CSV wizard or the CRM form), `/client-sources/[id]` (counts, mapping, versions, campaigns, actions; `?upload=1` adds a CSV version). Owners/admins. Nav: מקורות לקוחות. Multiple sources per tenant are allowed, including several of the same connector kind. |
+| Hand edits | `owner-changes.ts` (rules, pure), `owner-store.ts` (applies them in a sync), `client-edit.ts` (edit, remove, restore, answers), `mapping.ts` (change a CSV mapping), `clients-table.ts` (table, filters, counts). See [Hand edits and removals](#hand-edits-and-removals). |
+| Tenant screens | `/client-sources` (list), `/client-sources/new` (choose a type, then the CSV wizard or the CRM form), `/client-sources/[id]` (open questions, counts, mapping, clients table, versions, campaigns, actions; `?upload=1` adds a CSV version). Owners/admins. Nav: מקורות לקוחות. Multiple sources per tenant are allowed, including several of the same connector kind. |
 | Admin screen | `/admin/client-sources/[tenantId]` (one screen for CRM sources, no CSV upload; link on each tenant row in `/admin`) |
 | Clients tab | Not here: `/clients` is the documents screen and lists document files only ([documents.md](documents.md#clients-screen)). Contacts are a campaign audience. |
 
@@ -35,6 +36,19 @@ Kind `csv`. No credentials. An upload goes `POST /api/client-sources/csv/preview
 - **What changes:** new people are added. Existing people are updated only when their row differs (`Contact.contentHash`) and "also update" is on. An empty cell keeps the saved value. People missing from a version stay.
 - **Same file twice:** no new version.
 - **Campaigns:** a finished version wakes campaigns that follow this source, including ones waiting on a reminder. The hourly job skips CSV sources.
+
+- **Changing the mapping later:** `PUT /api/client-sources/[sourceId]/mapping`. A column can move to another field, get a new name, or stop being used, and every stored client moves with it. Phone, name and the identity stay. A column that was never mapped needs a new upload, because its values were not stored. A field used in a campaign's messages is refused (`field_in_use`) until the campaign changes.
+
+## Hand edits and removals
+
+Owners and admins can edit or remove one client on the source page (`PATCH /api/client-sources/[sourceId]/clients/[contactId]`). This holds for every connector.
+
+- **What can be edited:** name, phone and the mapped fields in the table. Not the field that identifies people in a CSV (often the phone), computed fields, or flags.
+- **Edits survive a sync.** `Contact.edits` holds what the source said when the field was edited. A sync asks only when the source has changed that same field since. Until then the owner's value stays, and other fields update as usual.
+- **Removing is soft** (`removedAt`). The client leaves audiences and counts, queued campaign messages are skipped as `removed_client`, and reminders stop. The "removed" filter can put them back. A sync that still finds them asks, with "no" as the default.
+- **Where the question appears:** a CSV upload asks in its review step, and the answers are stored in `ClientSourceVersion.decisions` until that version is active. A CRM syncs by itself, so its questions wait on the source page (`Contact.needsReview`, `Contact.review`), answered with `POST /api/client-sources/[sourceId]/review`. A CSV question left unanswered waits there too.
+- **Not asked twice:** keeping your own value moves the edit's base to the source's new value. Leaving a removed client out stores `reviewedHash`, so a CRM asks again only when their details change. A new CSV upload lists them every time.
+- **Counts** on the page use the same `where` as the table they open. `syncStartedAt` marks the last sync: `syncedAt` after it means written, `seenAt` after it means only seen.
 
 ## HTTP JSON connector
 

@@ -4,7 +4,9 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type DragEvent } from "react";
 import { Icon } from "@/components/crm/Icon";
 import type { CsvPreview } from "@/lib/client-sources/csv-store";
+import type { Decisions } from "@/lib/client-sources/owner-changes";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
+import { ReviewList, withDefaults } from "./ReviewList";
 
 type Copy = UiCopy["clientSources"]["screens"];
 export type FieldOption = { key: string; label: string };
@@ -42,6 +44,7 @@ export function CsvWizard({
   const [name, setName] = useState("");
   const [updateExisting, setUpdateExisting] = useState(true);
   const [review, setReview] = useState<CsvPreview | null>(null);
+  const [answers, setAnswers] = useState<Decisions>({ fields: {}, readd: {} });
   const [busy, setBusy] = useState<"read" | "check" | "save" | null>(null);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -131,6 +134,7 @@ export function CsvWizard({
     setBusy("save");
     const body = form(file, true, updateExisting);
     if (!source) body.set("label", name);
+    else if (review) body.set("decisions", JSON.stringify(withDefaults(answers, review)));
     const res = await fetch("/api/client-sources/csv", { method: "POST", body }).catch(() => null);
     const data = ((await res?.json().catch(() => null)) ?? {}) as { sourceId?: string; error?: string };
     // Once a source id comes back the file is stored, so its page shows the rest, a failed start included.
@@ -152,7 +156,9 @@ export function CsvWizard({
   const steps = [t.steps.file, t.steps.mapping, t.steps.review];
   const problem = step === 1 ? mappingError() : "";
   const delta = review?.delta;
-  const nothing = Boolean(source && delta && !delta.created && !delta.updated);
+  const nothing = Boolean(
+    source && delta && !delta.created && !delta.updated && !review.conflicts.length && !review.removed.some((r) => answers.readd[r.externalId]),
+  );
 
   return (
     <section className="card source-wizard">
@@ -358,6 +364,7 @@ export function CsvWizard({
               </ul>
             </details>
           ) : null}
+          <ReviewList copy={t.review} lang={lang} items={review} answers={answers} disabled={busy !== null} onChange={setAnswers} />
           {nothing ? <p className="source-note">{t.nothingToSave}</p> : source ? <p className="source-note">{t.campaignNote}</p> : null}
         </>
       ) : null}

@@ -140,11 +140,12 @@ export async function resolveAudience(
       ...(audience.confidence.length ? { startedAtConfidence: { in: audience.confidence } } : {}),
     };
     const source = audience.sourceId && audience.sourceId !== "all" ? { sourceId: audience.sourceId } : {};
-    // A stored client that now matches a skip rule (e.g. archived) is never an audience member.
+    // A stored client that now matches a skip rule (e.g. archived) is never an audience member,
+    // and neither is one the owner removed from the source.
     const where =
       audience.includeNoStartedAt && !hasRange
-        ? { tenantId, skipped: false, ...source, OR: [dated, { startedAt: null }] }
-        : { tenantId, skipped: false, ...source, ...dated };
+        ? { tenantId, skipped: false, removedAt: null, ...source, OR: [dated, { startedAt: null }] }
+        : { tenantId, skipped: false, removedAt: null, ...source, ...dated };
     // People already on the campaign are removed here, not in the query: a large campaign
     // would pass more ids than one Postgres statement accepts.
     const takenIds = new Set(taken.contactIds);

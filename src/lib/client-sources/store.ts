@@ -4,7 +4,9 @@ import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
 import { logError } from "@/lib/logging";
 import { CSV_KIND, parseCsvConfig } from "./csv";
-import { activateSyncedVersion, csvSyncStore, markVersionSynced, versionToSync } from "./csv-store";
+import { activateSyncedVersion, markVersionSynced, versionToSync } from "./csv-store";
+import { NO_DECISIONS, parseDecisions, type Decisions } from "./owner-changes";
+import { ownerSyncStore } from "./owner-store";
 import { getConnector } from "./registry";
 import {
   addCounts,
@@ -100,12 +102,12 @@ export async function listClientSources(tenantId: string, onlyId?: string): Prom
   const [counts, ...samplePages] = await Promise.all([
     prisma.contact.groupBy({
       by: ["sourceId"],
-      where: { tenantId, sourceId: { in: sourceIds } },
+      where: { tenantId, sourceId: { in: sourceIds }, removedAt: null },
       _count: { _all: true },
     }),
     ...sourceIds.map((sourceId) =>
       prisma.contact.findMany({
-        where: { tenantId, sourceId },
+        where: { tenantId, sourceId, removedAt: null },
         orderBy: { createdAt: "desc" },
         take: SAMPLE_CONTACTS,
         select: { id: true, name: true, phone: true, phoneStatus: true },
@@ -187,7 +189,7 @@ async function renameCsvSource(
     where: { id: existing.id },
     data: { label: (input.label ?? existing.label).trim().slice(0, 80) },
   });
-  const count = await prisma.contact.count({ where: { tenantId, sourceId: row.id } });
+  const count = await prisma.contact.count({ where: { tenantId, sourceId: row.id, removedAt: null } });
   return { source: publicSource(row, count) };
 }
 
@@ -236,7 +238,7 @@ export async function saveClientSource(
     : await prisma.clientSource.create({
         data: { tenantId, kind: input.kind, credentialsEnc: credentialsEnc!, syncSince: new Date(), ...data },
       });
-  const count = await prisma.contact.count({ where: { tenantId, sourceId: row.id } });
+  const count = await prisma.contact.count({ where: { tenantId, sourceId: row.id, removedAt: null } });
   return { source: publicSource(row, count) };
 }
 
@@ -256,6 +258,8 @@ type LoadedSource = {
   connector: AnyClientConnector;
   credentials: unknown;
   config: BaseSourceConfig;
+  /** The CSV version this sync reads, with the owner's answers for it. */
+  version?: { number: number; decisions: Decisions };
 };
 
 async function loadForSync(tenantId: string, sourceId: string): Promise<LoadedSource> {
@@ -268,12 +272,24 @@ async function loadForSync(tenantId: string, sourceId: string): Promise<LoadedSo
     if (!version) throw new Error("file_required");
     // Updating off = leave stored clients as they are; the freeze rule already does exactly that.
     const config = { ...parseCsvConfig(row.config), freezeAfterFirstSync: !version.updateExisting };
-    return { row, connector, credentials: { versionId: version.id }, config };
+    // Once a version is active its answers were used. Reading it again must not repeat them over newer edits.
+    const decisions = version.status === "active" ? NO_DECISIONS : parseDecisions(version.decisions);
+    return { row, connector, credentials: { versionId: version.id }, config, version: { number: version.number, decisions } };
   }
   if (!row.credentialsEnc) throw new Error("credentials_required");
   const credentials = JSON.parse(decryptSecret(row.credentialsEnc)) as unknown;
   const config = connector.parseConfig(row.config);
   return { row, connector, credentials, config };
+}
+
+/** The connector's computed values (such as "client since") from a client's current fields. */
+export function deriveClient(
+  connector: AnyClientConnector,
+  config: BaseSourceConfig,
+  client: { externalId: string; phone: string; name: string; mapped: Record<string, unknown> },
+) {
+  const { externalId, phone, name, mapped } = client;
+  return connector.derive({ externalId, phone, name, fields: mapped, updatedAt: null }, config, new Date());
 }
 
 const phoneVariants = (phone: string) => [phone, `+${phone}`];
@@ -336,13 +352,17 @@ export function prismaSyncStore(tenantId: string, sourceId: string): SyncStore {
               skipped: r.skipped,
               contentHash: r.contentHash ?? "",
               syncedAt,
+              ...(r.owner
+                ? { edits: r.owner.edits as Prisma.InputJsonValue, review: r.owner.review as Prisma.InputJsonValue, needsReview: r.owner.needsReview }
+                : {}),
             };
+            const readd = r.owner?.readd ? { removedAt: null, reviewedHash: "", createdAt: syncedAt, addedVersion: r.addedVersion ?? null } : {};
             // Same phone: keep the link unless this page found one. New phone: the link follows it, even to none.
             const phoneChanged = phoneBefore.has(r.externalId) && phoneBefore.get(r.externalId) !== r.phone;
             return prisma.contact.upsert({
               where: { tenantId_sourceId_externalId: { tenantId, sourceId, externalId: r.externalId } },
-              create: { tenantId, sourceId, externalId: r.externalId, leadId: r.leadId, ...values },
-              update: { ...values, ...(phoneChanged || r.leadId ? { leadId: r.leadId } : {}) },
+              create: { tenantId, sourceId, externalId: r.externalId, leadId: r.leadId, addedVersion: r.addedVersion, seenAt: syncedAt, ...values },
+              update: { ...values, ...readd, ...(phoneChanged || r.leadId ? { leadId: r.leadId } : {}) },
             });
           }),
         );
@@ -368,7 +388,7 @@ export function prismaSyncStore(tenantId: string, sourceId: string): SyncStore {
 async function duplicatePhones(tenantId: string, sourceId: string): Promise<number> {
   const groups = await prisma.contact.groupBy({
     by: ["phone"],
-    where: { tenantId, sourceId, phone: { not: "" } },
+    where: { tenantId, sourceId, removedAt: null, phone: { not: "" } },
     _count: { _all: true },
     having: { phone: { _count: { gt: 1 } } },
   });
@@ -389,7 +409,7 @@ export async function beginSourceSync(
   const syncSince = row.syncSince ?? new Date();
   await prisma.clientSource.update({
     where: { id: sourceId },
-    data: { status: "syncing", lastError: "", ...(row.syncSince ? {} : { syncSince }) },
+    data: { status: "syncing", lastError: "", syncStartedAt: new Date(), ...(row.syncSince ? {} : { syncSince }) },
   });
   const since = mode === "incremental" && row.lastSyncAt && row.status !== "error" ? row.lastSyncAt : null;
   return { updatedSince: since?.toISOString() ?? null };
@@ -411,7 +431,11 @@ export async function syncSourcePage(
       connector: loaded.connector,
       credentials: loaded.credentials,
       config: loaded.config,
-      store: isCsv ? csvSyncStore(tenantId, sourceId, store) : store,
+      store: ownerSyncStore(tenantId, sourceId, store, {
+        csv: loaded.version ? { versionNumber: loaded.version.number } : null,
+        decisions: loaded.version?.decisions ?? NO_DECISIONS,
+        derive: (row) => deriveClient(loaded.connector, loaded.config, row),
+      }),
       cursor,
       updatedSince: updatedSince ? new Date(updatedSince) : null,
       syncSince: loaded.row.syncSince,

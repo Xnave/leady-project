@@ -1,11 +1,26 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { STAT_KEYS } from "@/components/client-sources/stat-keys";
+import { PendingReviews } from "@/components/client-sources/PendingReviews";
 import { SourceActions } from "@/components/client-sources/SourceActions";
+import { SourceClients } from "@/components/client-sources/SourceClients";
+import { SourceMapping } from "@/components/client-sources/SourceMapping";
 import { UploadVersion } from "@/components/client-sources/UploadVersion";
 import { absTime } from "@/components/crm/format";
 import { PageHeader } from "@/components/PageHeader";
 import { campaignsUsingSource } from "@/lib/campaigns/manage";
+import { editableKeys } from "@/lib/client-sources/client-edit";
+import {
+  CLIENT_STATUSES,
+  CLIENTS_PAGE,
+  clientsQuery,
+  countClients,
+  listClients,
+  listReviews,
+  loadTableSource,
+  parseClientFilters,
+  tableFields,
+  type ClientStatus,
+} from "@/lib/client-sources/clients-table";
 import { crmConnectorOptions } from "@/lib/client-sources/connector-options";
 import { CSV_KIND, CSV_STANDARD_FIELDS, csvFieldCatalog, parseCsvConfig } from "@/lib/client-sources/csv";
 import { listCsvVersions } from "@/lib/client-sources/csv-store";
@@ -16,6 +31,8 @@ import { fillUi, uiCopy } from "@/lib/ui";
 
 export const dynamic = "force-dynamic";
 
+/** The second row of counts: shown only when there are any. */
+const ONLY_SOME: ClientStatus[] = ["no_phone", "invalid_phone", "shared_phone", "contacted", "removed"];
 const PROBLEMS = ["duplicate", "missing_phone", "invalid_phone", "missing_identity"] as const;
 
 export default async function ClientSourcePage({
@@ -23,11 +40,11 @@ export default async function ClientSourcePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ upload?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { tenantId } = await requireTenantRoleForPage("manager");
   const { id } = await params;
-  const { upload } = await searchParams;
+  const query = await searchParams;
   const source = await getClientSource(tenantId, id);
   if (!source) notFound();
   const lang = await getUiLang();
@@ -41,7 +58,7 @@ export default async function ClientSourcePage({
   const config = source.kind === CSV_KIND ? parseCsvConfig(source.config) : null;
   const labels = new Map((config ? csvFieldCatalog(config) : []).map((f) => [f.key, f.label[lang]]));
 
-  if (config && upload === "1") {
+  if (config && query.upload === "1") {
     const custom = !CSV_STANDARD_FIELDS.some((f) => f.key === config.identity);
     return (
       <>
@@ -61,24 +78,38 @@ export default async function ClientSourcePage({
     );
   }
 
-  const [versions, campaigns] = await Promise.all([
+  const tableSource = await loadTableSource(tenantId, id);
+  if (!tableSource) notFound();
+  const filters = parseClientFilters(query);
+  const [versions, campaigns, counts, clients, reviews] = await Promise.all([
     config ? listCsvVersions(tenantId, id) : Promise.resolve([]),
     campaignsUsingSource(tenantId, id),
+    countClients(tenantId, tableSource),
+    listClients(tenantId, tableSource, filters),
+    listReviews(tenantId, tableSource),
   ]);
-  const active = versions.find((v) => v.status === "active");
   const open = versions.some((v) => v.status === "applying" || v.status === "synced");
   const working = source.status === "syncing" || (open && source.status !== "error");
-  const stats = config
-    ? [
-        [t.contactsInSource, source.contactCount],
-        [t.mappedFields, config.columns.length],
-        [t.lastAdded, active?.stats.created],
-        [t.lastUpdated, active?.stats.updated],
-      ]
-    : [
-        [t.contactsInSource, source.contactCount],
-        ...STAT_KEYS.filter((k) => source.lastSyncStats[k] != null).map((k) => [copy.stats[k], source.lastSyncStats[k]]),
-      ];
+
+  const c = t.clients;
+  const statusLabel = (s: ClientStatus) => (s === "skipped" && config ? c.unchanged : c.statuses[s]);
+  const lastSync: ClientStatus[] = config ? ["new", "updated", "skipped"] : ["synced", "new", "updated", "skipped"];
+  const some = ONLY_SOME.filter((s) => counts[s]);
+  const statuses = CLIENT_STATUSES.filter((s) => lastSync.includes(s) || some.includes(s) || s === filters.status);
+  // Syncs from before clients were marked as seen only have the number, so it cannot open a list.
+  const saved = source.lastSyncStats;
+  const oldSkipped = !config && saved.notStored === undefined ? saved.skipped : undefined;
+  const tile = (status: ClientStatus | "", label: string, value: number) => (
+    <Link
+      key={status || "all"}
+      href={`${clientsQuery(filters, { q: "", version: 0, field: "", value: "", status }) || "?"}#clients`}
+      className="source-count"
+      aria-current={filters.status === status ? "true" : undefined}
+    >
+      <span>{label}</span>
+      <strong>{n(value)}</strong>
+    </Link>
+  );
 
   return (
     <>
@@ -112,46 +143,49 @@ export default async function ClientSourcePage({
         </p>
       ) : null}
 
-      <section className="card">
-        {config ? null : <h2>{t.lastSyncTitle}</h2>}
-        <dl className="source-stats">
-          {stats.map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{n(value as number | undefined)}</dd>
-            </div>
-          ))}
-        </dl>
+      {reviews.total && !working ? <PendingReviews copy={t} lang={lang} sourceId={id} items={reviews} /> : null}
+
+      <section className="card source-counts">
+        <div className="source-stats">
+          {tile("", t.contactsInSource, counts.all)}
+          {lastSync.map((s) =>
+            s === "skipped" && oldSkipped !== undefined ? (
+              <div key={s} className="source-count">
+                <span>{statusLabel(s)}</span>
+                <strong>{n(oldSkipped)}</strong>
+              </div>
+            ) : (
+              tile(s, statusLabel(s), counts[s])
+            ),
+          )}
+        </div>
+        {some.length ? <div className="source-stats">{some.map((s) => tile(s, statusLabel(s), counts[s]))}</div> : null}
+        {!config && saved.notStored ? <p className="muted">{fillUi(c.notStored, { n: n(saved.notStored) })}</p> : null}
       </section>
 
       {config ? (
-        <section className="card">
-          <h2>{t.mappingTitle}</h2>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t.colColumn}</th>
-                  <th>{t.colField}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {config.columns.map((c) => (
-                  <tr key={c.column}>
-                    <td>
-                      <bdi>{c.column}</bdi>
-                    </td>
-                    <td>{labels.get(c.key) ?? c.key}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="muted">
-            {fillUi(t.identityFixed, { field: labels.get(config.identity) ?? config.identity })} {t.mappingChangeHint}
-          </p>
-        </section>
+        <SourceMapping
+          copy={t}
+          sourceId={id}
+          columns={config.columns}
+          identity={config.identity}
+          fields={CSV_STANDARD_FIELDS.map((f) => ({ key: f.key, label: f.label[lang] }))}
+        />
       ) : null}
+
+      <SourceClients
+        ui={ui}
+        lang={lang}
+        sourceId={id}
+        rows={clients.rows}
+        total={clients.total}
+        pageSize={CLIENTS_PAGE}
+        filters={{ ...filters, page: clients.page }}
+        statuses={statuses.map((value) => ({ value, label: statusLabel(value) }))}
+        versions={versions.map((v) => v.number)}
+        columns={tableFields(source).map((f) => ({ key: f.key, label: f.label[lang], flag: f.type === "flag" }))}
+        editable={[...editableKeys(source)]}
+      />
 
       {versions.length ? (
         <section className="card">
@@ -210,28 +244,6 @@ export default async function ClientSourcePage({
           <p className="muted">{t.noCampaigns}</p>
         )}
       </section>
-
-      {source.sampleContacts.length ? (
-        <section className="card">
-          <h2>{a.sampleTitle}</h2>
-          <ul className="source-campaigns">
-            {source.sampleContacts.map((c) => (
-              <li key={c.id}>
-                {c.name || "-"}
-                <bdi className="muted" dir="ltr">
-                  {c.phone || "-"}
-                </bdi>
-                {c.phoneStatus === "ok" ? null : (
-                  <span className="client-source-error">{c.phoneStatus === "missing" ? a.phoneMissing : a.phoneBad}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-          {source.contactCount > source.sampleContacts.length ? (
-            <p className="muted">{fillUi(a.sampleMore, { n: n(source.contactCount - source.sampleContacts.length) })}</p>
-          ) : null}
-        </section>
-      ) : null}
     </>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Icon } from "@/components/crm/Icon";
+import { useEffect, useState } from "react";
+import { Sheet } from "@/components/Sheet";
 import { DECLARATION_VERSION } from "@/lib/campaigns/rules";
 import { formatPhoneDisplay } from "@/lib/leads";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
@@ -15,38 +15,6 @@ type Preview = {
   costUsd: number;
 };
 type Person = { id: string; name: string; contactId: string | null; leadId: string | null };
-
-function Sheet({ id, title, closeLabel, onClose, foot, children }: { id: string; title: string; closeLabel: string; onClose: () => void; foot?: ReactNode; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (ref.current && !ref.current.open) ref.current.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className="cl-sheet"
-      aria-labelledby={id}
-      onClose={(event) => {
-        // The test list opens inside this one, and its close event reaches here too.
-        if (event.target === ref.current) onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === ref.current) ref.current?.close();
-      }}
-    >
-      <div className="cl-sheet-body">
-        <header className="cl-sheet-head">
-          <h2 id={id}>{title}</h2>
-          <button type="button" className="btn-icon" aria-label={closeLabel} onClick={() => ref.current?.close()}>
-            <Icon name="x" />
-          </button>
-        </header>
-        {children}
-      </div>
-      {foot ? <div className="cl-sheet-foot">{foot}</div> : null}
-    </dialog>
-  );
-}
 
 /** People who are left out only because they are not on the test list. */
 function TestListSheet({ campaignId, copy, onClose, onAdded }: { campaignId: string; copy: Copy; onClose: () => void; onAdded: () => void }) {

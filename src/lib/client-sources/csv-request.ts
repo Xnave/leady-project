@@ -1,6 +1,7 @@
 import { CSV_MAX_BYTES } from "./csv-parse";
+import { decisionsSchema, type Decisions } from "./owner-changes";
 
-/** The multipart body both CSV routes take: `file`, `config` (JSON), `updateExisting`, `label`. */
+/** The multipart body both CSV routes take: `file`, `config` (JSON), `updateExisting`, `label`, `decisions` (JSON). */
 export type CsvForm = {
   bytes: Uint8Array;
   fileName: string;
@@ -8,6 +9,7 @@ export type CsvForm = {
   label?: string;
   config?: unknown;
   updateExisting: boolean;
+  decisions?: Decisions;
 };
 
 export async function readCsvForm(req: Request): Promise<CsvForm | { error: "file_required" | "too_large" | "bad_mapping" }> {
@@ -20,13 +22,14 @@ export async function readCsvForm(req: Request): Promise<CsvForm | { error: "fil
     return typeof v === "string" && v.trim() ? v.trim() : undefined;
   };
   let config: unknown;
-  const rawConfig = text("config");
-  if (rawConfig) {
-    try {
-      config = JSON.parse(rawConfig);
-    } catch {
-      return { error: "bad_mapping" };
-    }
+  let decisions: Decisions | undefined;
+  try {
+    const rawConfig = text("config");
+    if (rawConfig) config = JSON.parse(rawConfig);
+    const rawDecisions = text("decisions");
+    if (rawDecisions) decisions = decisionsSchema.parse(JSON.parse(rawDecisions));
+  } catch {
+    return { error: "bad_mapping" };
   }
   return {
     bytes: new Uint8Array(await file.arrayBuffer()),
@@ -35,6 +38,7 @@ export async function readCsvForm(req: Request): Promise<CsvForm | { error: "fil
     label: text("label"),
     config,
     updateExisting: text("updateExisting") !== "false",
+    decisions,
   };
 }
 

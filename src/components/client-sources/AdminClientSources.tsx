@@ -7,7 +7,7 @@ import type { ConnectorOption } from "@/lib/client-sources/connector-options";
 import type { PublicClientSource } from "@/lib/client-sources/store";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 import { SourceForm } from "./SourceForm";
-import { STAT_KEYS } from "./stat-keys";
+import { shownStats } from "./stat-keys";
 
 type Copy = UiCopy["clientSources"];
 
@@ -183,10 +183,10 @@ export function AdminClientSources({
                   <tr key={s.id}>
                     <td>
                       <strong>{s.label || s.kindLabel[lang]}</strong>
-                      {STAT_KEYS.filter((k) => s.lastSyncStats[k] != null).length ? (
+                      {shownStats(s.lastSyncStats).length ? (
                         <div className="muted">
-                          {STAT_KEYS.filter((k) => s.lastSyncStats[k] != null)
-                            .map((k) => `${copy.stats[k]} ${s.lastSyncStats[k]}`)
+                          {shownStats(s.lastSyncStats)
+                            .map(([k, n]) => `${copy.stats[k]} ${n}`)
                             .join(" · ")}
                         </div>
                       ) : null}

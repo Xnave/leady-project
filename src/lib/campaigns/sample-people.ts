@@ -24,7 +24,7 @@ function usableValues(source: { kind: string; config: unknown }, name: string, m
   return out;
 }
 
-const inAudience = { skipped: false, phoneStatus: "ok" } as const;
+const inAudience = { skipped: false, removedAt: null, phoneStatus: "ok" } as const;
 
 /** A few clients with a usable phone. `query` matches the name or the phone. */
 export async function samplePeople(tenantId: string, opts: { sourceId: string; query?: string; take?: number }): Promise<SamplePerson[]> {

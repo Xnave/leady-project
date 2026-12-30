@@ -21,7 +21,14 @@ export function rowHash(row: Pick<ContactUpsert, "phone" | "name" | "mapped">): 
   return createHash("sha256").update(stableJson([row.phone, row.name, row.mapped])).digest("hex");
 }
 
-export type StoredContact = { phone: string; name: string; mapped: unknown; contentHash: string };
+export type StoredContact = {
+  phone: string;
+  name: string;
+  mapped: unknown;
+  contentHash: string;
+  edits?: unknown;
+  removedAt?: Date | null;
+};
 
 export type RowChange =
   | { kind: "created" | "updated"; row: ContactUpsert }

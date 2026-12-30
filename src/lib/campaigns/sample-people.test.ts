@@ -25,7 +25,7 @@ beforeEach(() => {
 describe("samplePeople", () => {
   it("reads only this tenant's reachable clients", async () => {
     await samplePeople("t1", { sourceId: "s1" });
-    expect(db.contact.findMany.mock.calls[0][0].where).toEqual({ tenantId: "t1", skipped: false, phoneStatus: "ok", sourceId: "s1" });
+    expect(db.contact.findMany.mock.calls[0][0].where).toEqual({ tenantId: "t1", skipped: false, removedAt: null, phoneStatus: "ok", sourceId: "s1" });
     await samplePeople("t1", { sourceId: "all" });
     expect(db.contact.findMany.mock.calls[1][0].where).not.toHaveProperty("sourceId");
     expect(db.contact.findMany.mock.calls[1][0].where.tenantId).toBe("t1");

@@ -38,6 +38,16 @@ export type ContactUpsert = {
   skipped: boolean;
   /** Set by sources that skip unchanged rows (CSV). */
   contentHash?: string;
+  /** CSV version that adds this client. Written only when the row is new. */
+  addedVersion?: number;
+  /** The owner's edits and open questions, written together with the row. See owner-changes.ts. */
+  owner?: {
+    edits: Record<string, unknown>;
+    review: Record<string, unknown>;
+    needsReview: boolean;
+    /** Put a removed client back on the list, as new. */
+    readd?: boolean;
+  };
 };
 
 export type SyncStore = {
@@ -49,7 +59,16 @@ export type SyncStore = {
   existingExternalIds(externalIds: string[]): Promise<Set<string>>;
   /** Stored phoneStatus by external id (for freeze repair of invalid/missing phones). */
   phoneStatusByExternalId(externalIds: string[]): Promise<Map<string, string>>;
+  /** These stored clients were in the source, whether or not this sync writes them. */
+  markSeen?(externalIds: string[]): Promise<void>;
 };
+
+/** A sync that has been silent this long is treated as dead, so it does not block changes forever. */
+const STALE_SYNC_MS = 15 * 60_000;
+
+export function syncRunning(source: { status: string; updatedAt: Date }): boolean {
+  return source.status === "syncing" && Date.now() - source.updatedAt.getTime() < STALE_SYNC_MS;
+}
 
 export type SyncCounts = {
   fetched: number;
@@ -59,6 +78,8 @@ export type SyncCounts = {
   /** Same as stored, so not written. Only sources that compare rows (CSV) count these. */
   unchanged: number;
   skipped: number;
+  /** Part of `skipped`: new clients that match a skip rule, so there is no row for them. */
+  notStored: number;
   /** New clients that failed the keep rules, so they were not stored. */
   outOfScope: number;
   noPhone: number;
@@ -68,12 +89,13 @@ export type SyncCounts = {
 };
 
 export function emptyCounts(): SyncCounts {
-  return { fetched: 0, synced: 0, created: 0, updated: 0, unchanged: 0, skipped: 0, outOfScope: 0, noPhone: 0, invalidPhone: 0, linkedLeads: 0, pages: 0 };
+  return { fetched: 0, synced: 0, created: 0, updated: 0, unchanged: 0, skipped: 0, notStored: 0, outOfScope: 0, noPhone: 0, invalidPhone: 0, linkedLeads: 0, pages: 0 };
 }
 
 export function addCounts(a: SyncCounts, b: SyncCounts): SyncCounts {
   const out = emptyCounts();
-  for (const key of Object.keys(out) as (keyof SyncCounts)[]) out[key] = a[key] + b[key];
+  // A page saved by an older release may miss a newer counter.
+  for (const key of Object.keys(out) as (keyof SyncCounts)[]) out[key] = (a[key] ?? 0) + (b[key] ?? 0);
   return out;
 }
 
@@ -225,10 +247,14 @@ export async function syncPage(input: SyncPageInput): Promise<SyncPageResult> {
     const known = await input.store.existingExternalIds(prepared.onlyIfStored.map((r) => r.externalId));
     for (const row of prepared.onlyIfStored) {
       if (known.has(row.externalId)) rows.push(row);
-      else if (row.skipped) counts.skipped += 1;
+      else if (row.skipped) {
+        counts.skipped += 1;
+        counts.notStored += 1;
+      }
       else counts.outOfScope += 1;
     }
   }
+  if (!input.dryRun && rows.length) await input.store.markSeen?.(rows.map((r) => r.externalId));
   const fieldKeys = [...new Set(page.clients.flatMap((c) => Object.keys(c.fields)))].sort();
 
   const phones = [...new Set(rows.filter((r) => r.phone).map((r) => r.phone))];

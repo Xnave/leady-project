@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { changeFor, rowHash, stableJson, type StoredContact } from "./csv-delta";
-import { countDelta } from "./csv-store";
+import { planFile } from "./csv-store";
 import type { ContactUpsert } from "./sync";
 
 const row = (over: Partial<ContactUpsert> = {}): ContactUpsert => ({
@@ -41,7 +41,7 @@ describe("changeFor", () => {
   });
 });
 
-describe("countDelta", () => {
+describe("planFile", () => {
   const db = new Map([
     ["972501234567", stored(row())],
     ["972500000000", stored(row({ phone: "972500000000" }))],
@@ -49,10 +49,10 @@ describe("countDelta", () => {
   const file = [row({ name: "New name" }), row({ externalId: "972501111111", phone: "972501111111" })];
 
   it("counts what a file would do, including people it leaves out", () => {
-    expect(countDelta(file, db, true)).toEqual({ created: 1, updated: 1, unchanged: 0, kept: 0, missing: 1 });
+    expect(planFile(file, db, true).delta).toEqual({ created: 1, updated: 1, unchanged: 0, kept: 0, missing: 1 });
   });
 
   it("keeps stored people as they are when updating is off", () => {
-    expect(countDelta(file, db, false)).toEqual({ created: 1, updated: 0, unchanged: 0, kept: 1, missing: 1 });
+    expect(planFile(file, db, false).delta).toEqual({ created: 1, updated: 0, unchanged: 0, kept: 1, missing: 1 });
   });
 });

@@ -842,10 +842,8 @@ export type UiCopy = {
       uploadTitle: string;
       rename: string;
       contactsInSource: string;
+      /** "{n}" */
       mappedFields: string;
-      lastAdded: string;
-      lastUpdated: string;
-      lastSyncTitle: string;
       mappingTitle: string;
       mappingChangeHint: string;
       versionsTitle: string;
@@ -863,9 +861,73 @@ export type UiCopy = {
       applying: string;
       resume: string;
       errors: Record<"empty" | "too_large" | "too_many_rows" | "too_many_columns" | "unclosed_quote" | "no_rows" | "not_text" | "file_required" | "bad_mapping" | "missing_columns" | "identity_locked" | "no_usable_rows" | "not_found" | "busy" | "phone_required" | "name_required" | "duplicate_field" | "bad_custom_field" | "identity_not_mapped" | "sync_failed" | "failed", string>;
+      mapping: {
+        save: string;
+        saved: string;
+        locked: string;
+        lockedIdentity: string;
+        /** "{fields}" */
+        dropWarning: string;
+        columnLocked: string;
+        /** "{names}" */
+        fieldInUse: string;
+      };
+      clients: {
+        title: string;
+        all: string;
+        statuses: Record<"synced" | "new" | "updated" | "skipped" | "no_phone" | "invalid_phone" | "shared_phone" | "contacted" | "removed", string>;
+        /** "skipped" on a CSV source. */
+        unchanged: string;
+        /** "{n}" */
+        notStored: string;
+        search: string;
+        status: string;
+        version: string;
+        allVersions: string;
+        /** "{n}" */
+        versionN: string;
+        field: string;
+        value: string;
+        clear: string;
+        colVersion: string;
+        yes: string;
+        edit: string;
+        remove: string;
+        restore: string;
+        /** "{name}" */
+        editTitle: string;
+        editHint: string;
+        edited: string;
+        identityLocked: string;
+        /** "{name}" */
+        removeConfirm: string;
+        empty: string;
+        noMatches: string;
+        noName: string;
+        nameLabel: string;
+        phoneLabel: string;
+        save: string;
+        errors: Record<"not_found" | "busy" | "changed" | "name_required" | "phone_invalid" | "field_locked" | "failed", string>;
+      };
+      review: {
+        title: string;
+        hint: string;
+        conflictsTitle: string;
+        conflictsHint: string;
+        mine: string;
+        source: string;
+        allMine: string;
+        allSource: string;
+        emptyValue: string;
+        removedTitle: string;
+        removedHint: string;
+        /** "{n}", "{total}" */
+        more: string;
+        apply: string;
+      };
     };
     statuses: Record<"idle" | "syncing" | "ok" | "error", string>;
-    stats: Record<"synced" | "created" | "updated" | "skipped" | "outOfScope" | "noPhone" | "invalidPhone" | "duplicatePhone" | "linkedLeads", string>;
+    stats: Record<"synced" | "created" | "updated" | "skipped" | "noPhone" | "invalidPhone" | "duplicatePhone", string>;
     confidence: Record<"high" | "medium_high" | "medium" | "low", string>;
     admin: {
       title: string;
@@ -1379,6 +1441,7 @@ export type UiCopy = {
         | "lost_lead"
         | "archived_client"
         | "missing_param"
+        | "removed_client"
         | "canceled",
         string
       >;

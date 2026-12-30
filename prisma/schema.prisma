@@ -646,6 +646,8 @@ model ClientSource {
   status         String    @default("idle")
   lastError      String    @default("")
   lastSyncAt     DateTime?
+  /// When the last sync began. Clients written or seen since then are "this sync" on the source page.
+  syncStartedAt  DateTime?
   /** Counts from the last finished sync: synced, created, updated, noPhone, invalidPhone, duplicatePhone, linkedLeads. */
   lastSyncStats  Json      @default("{}")
   createdAt      DateTime  @default(now())
@@ -679,6 +681,8 @@ model ClientSourceVersion {
   rowCount       Int          @default(0)
   /// File checks (duplicate, invalid) and, once applied, created / updated / unchanged.
   stats          Json         @default("{}")
+  /// The owner's answers for this file, by external id: which value wins, and who removed is added back.
+  decisions      Json         @default("{}")
   createdBy      String       @default("")
   createdAt      DateTime     @default(now())
   appliedAt      DateTime?
@@ -732,6 +736,19 @@ model Contact {
   skipped            Boolean      @default(false)
   /** Hash of the stored values. A CSV sync skips the write when it is unchanged. "" = not computed. */
   contentHash        String       @default("")
+  /// CSV version that added this client.
+  addedVersion       Int?
+  /// Fields the owner changed by hand, each with what the source had at that time.
+  edits              Json         @default("{}")
+  /// Removed from the list by the owner. Kept, so a later sync asks before adding them back.
+  removedAt          DateTime?
+  /// A sync brought something the owner has to decide on. `review` holds it.
+  needsReview        Boolean      @default(false)
+  review             Json         @default("{}")
+  /// Values of a removed client the owner already said no to. The same values do not ask again.
+  reviewedHash       String       @default("")
+  /// Last sync that included this client, written or not.
+  seenAt             DateTime?
   leadId             String?
   lead               Lead?        @relation(fields: [leadId], references: [id], onDelete: SetNull)
   syncedAt           DateTime     @default(now())
@@ -741,6 +758,7 @@ model Contact {
   @@unique([tenantId, sourceId, externalId])
   @@index([tenantId, phone])
   @@index([tenantId, startedAt])
+  @@index([sourceId, createdAt])
   campaignSends      CampaignSend[]
 
   @@index([leadId])

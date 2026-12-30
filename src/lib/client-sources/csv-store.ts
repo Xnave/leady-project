@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
 import { prisma } from "@/lib/db";
+import { formatPhoneDisplay } from "@/lib/leads";
 import {
   CSV_CHUNK_ROWS,
   CSV_KIND,
   csvConnector,
+  csvFieldCatalog,
   missingColumns,
   parseCsvConfig,
   planCsvRows,
@@ -18,7 +20,9 @@ import {
 } from "./csv";
 import { changeFor, stableJson, type StoredContact } from "./csv-delta";
 import { CsvError, decodeCsv, parseCsv, type CsvErrorCode, type CsvTable } from "./csv-parse";
-import { prepareContacts, type ContactUpsert, type SyncStore } from "./sync";
+import { decisionsChangeData, keepOwnerEdits, NO_DECISIONS, valueOf, type Decisions } from "./owner-changes";
+import { prepareContacts, syncRunning, type ContactUpsert } from "./sync";
+import type { Localized } from "./types";
 
 /**
  * Versions of a CSV source. An upload is checked, stored as chunks with status
@@ -26,8 +30,6 @@ import { prepareContacts, type ContactUpsert, type SyncStore } from "./sync";
  * only after its last chunk was synced, so an interrupted sync can simply run again.
  */
 
-/** A sync that has been silent this long is treated as dead, and a new file may replace its version. */
-const STALE_SYNC_MS = 15 * 60_000;
 const SAMPLE_ROWS = 5;
 const READ_BATCH = 5_000;
 
@@ -64,7 +66,19 @@ export type CsvPreview = {
   problems: CsvPlan["problems"] | null;
   examples: CsvPlan["examples"];
   delta: CsvDelta | null;
+  /** Edited here by hand, and the file now says something else. */
+  conflicts: ClientConflict[];
+  /** Removed here by hand, and still in the file. */
+  removed: RemovedClient[];
 };
+
+export type ClientConflict = {
+  externalId: string;
+  name: string;
+  phone: string;
+  fields: { key: string; label: Localized; mine: string; source: string }[];
+};
+export type RemovedClient = { externalId: string; name: string; phone: string };
 
 type SourceRow = { id: string; config: unknown; status: string; updatedAt: Date };
 
@@ -107,7 +121,7 @@ async function loadStored(tenantId: string, sourceId: string): Promise<Map<strin
       orderBy: { id: "asc" },
       take: READ_BATCH,
       ...(after ? { cursor: { id: after }, skip: 1 } : {}),
-      select: { id: true, externalId: true, phone: true, name: true, mapped: true, contentHash: true },
+      select: { id: true, externalId: true, phone: true, name: true, mapped: true, contentHash: true, edits: true, removedAt: true },
     });
     for (const r of rows) out.set(r.externalId, r);
     if (rows.length < READ_BATCH) return out;
@@ -115,17 +129,49 @@ async function loadStored(tenantId: string, sourceId: string): Promise<Map<strin
   }
 }
 
-export function countDelta(rows: ContactUpsert[], stored: Map<string, StoredContact>, updateExisting: boolean): CsvDelta {
+export type FilePlan = { delta: CsvDelta; conflicts: Map<string, Record<string, unknown>>; removed: string[] };
+
+/** What the file does to each stored person, and what the owner has to answer first. */
+export function planFile(rows: ContactUpsert[], stored: Map<string, StoredContact>, updateExisting: boolean): FilePlan {
   const delta: CsvDelta = { created: 0, updated: 0, unchanged: 0, kept: 0, missing: 0 };
+  const plan: FilePlan = { delta, conflicts: new Map(), removed: [] };
   const inFile = new Set<string>();
   for (const row of rows) {
     inFile.add(row.externalId);
-    const { kind } = changeFor(row, stored.get(row.externalId));
+    const before = stored.get(row.externalId);
+    if (before?.removedAt) {
+      plan.removed.push(row.externalId);
+      continue;
+    }
+    const owner = before && updateExisting ? keepOwnerEdits(row, before, { blankKeeps: true }) : null;
+    if (owner && Object.keys(owner.conflicts).length) plan.conflicts.set(row.externalId, owner.conflicts);
+    const { kind } = changeFor(owner?.row ?? row, before);
     if (kind === "updated" && !updateExisting) delta.kept += 1;
     else delta[kind] += 1;
   }
-  for (const id of stored.keys()) if (!inFile.has(id)) delta.missing += 1;
-  return delta;
+  for (const [id, s] of stored) if (!inFile.has(id) && !s.removedAt) delta.missing += 1;
+  return plan;
+}
+
+const cell = (v: unknown) => (v == null ? "" : String(v));
+
+export function describeConflict(
+  externalId: string,
+  stored: StoredContact,
+  conflicts: Record<string, unknown>,
+  labels: Map<string, Localized>,
+): ClientConflict {
+  return {
+    externalId,
+    name: stored.name,
+    phone: formatPhoneDisplay(stored.phone),
+    fields: Object.entries(conflicts).map(([key, source]) => ({
+      key,
+      label: labels.get(key) ?? { he: key, en: key },
+      mine: key === "phone" ? formatPhoneDisplay(stored.phone) : cell(valueOf(stored, key)),
+      source: key === "phone" ? formatPhoneDisplay(cell(source)) : cell(source),
+    })),
+  };
 }
 
 /** Read the file and say what saving it would do. Writes nothing. */
@@ -148,7 +194,7 @@ export async function previewCsv(
     columns: Array.isArray(raw.columns) ? raw.columns : [],
     identity: raw.identity ?? "phone",
   };
-  const none = { problems: null, examples: [], delta: null };
+  const none = { problems: null, examples: [], delta: null, conflicts: [], removed: [] };
   if ("issues" in config) return { ...base, mappingErrors: config.issues, missingColumns: [], ...none };
   if (saved && config.identity !== saved.identity) return { error: "identity_locked" };
   const missing = missingColumns(table.headers, config);
@@ -156,13 +202,22 @@ export async function previewCsv(
 
   const plan = planCsvRows(table.headers, table.rows, config);
   const stored = source ? await loadStored(tenantId, source.id) : new Map<string, StoredContact>();
+  const rows = toRows(plan, config);
+  const byId = new Map(rows.map((r) => [r.externalId, r]));
+  const file = planFile(rows, stored, input.updateExisting);
+  const labels = new Map(csvFieldCatalog(config).map((f) => [f.key, f.label]));
   return {
     ...base,
     mappingErrors: [],
     missingColumns: [],
     problems: plan.problems,
     examples: plan.examples,
-    delta: countDelta(toRows(plan, config), stored, input.updateExisting),
+    delta: file.delta,
+    conflicts: [...file.conflicts].map(([id, fields]) => describeConflict(id, stored.get(id)!, fields, labels)),
+    removed: file.removed.map((id) => {
+      const row = byId.get(id)!;
+      return { externalId: id, name: row.name || stored.get(id)!.name, phone: formatPhoneDisplay(row.phone) };
+    }),
   };
 }
 
@@ -173,6 +228,8 @@ export type ApplyCsvInput = {
   label?: string;
   config: unknown;
   updateExisting: boolean;
+  /** Answers to the preview's conflicts and removed clients. Anything unanswered waits on the source page. */
+  decisions?: Decisions;
   createdBy: string;
 };
 
@@ -193,6 +250,7 @@ export async function applyCsv(
   const plan = planCsvRows(table.headers, table.rows, config);
   if (!plan.rows.length) return { error: "no_usable_rows" };
 
+  const decisions = input.decisions ?? NO_DECISIONS;
   const fileHash = createHash("sha256").update(input.bytes).digest("hex");
   // Only mapped columns are kept: the rest of the file is not needed and may be private.
   const used = config.columns.map((c) => c.column);
@@ -220,8 +278,13 @@ export async function applyCsv(
             latest.updateExisting === input.updateExisting &&
             stableJson(latest.mapping) === stableJson(config);
           // The same file again: already done, or resume the version that did not finish.
-          if (latest && sameUpload) return { sourceId, versionId: latest.id, unchanged: latest.status === "active" };
-          if (source.status === "syncing" && Date.now() - source.updatedAt.getTime() < STALE_SYNC_MS) return { error: "busy" as const };
+          // Unless the owner now wants something from it, like adding back a client they removed.
+          const resume = latest && latest.status !== "active";
+          if (resume && sameUpload) {
+            await tx.clientSourceVersion.update({ where: { id: latest.id }, data: { decisions: decisions as Prisma.InputJsonValue } });
+          }
+          if (latest && sameUpload && (resume || !decisionsChangeData(decisions))) return { sourceId, versionId: latest.id, unchanged: latest.status === "active" };
+          if (syncRunning(source)) return { error: "busy" as const };
 
           const open = { tenantId, sourceId, status: { in: ["applying", "synced"] } };
           await tx.clientSourceChunk.deleteMany({ where: { version: open } });
@@ -259,6 +322,7 @@ export async function applyCsv(
             updateExisting: input.updateExisting,
             rowCount: table.rows.length,
             stats: { ...plan.problems },
+            decisions: decisions as Prisma.InputJsonValue,
             createdBy: input.createdBy.slice(0, 120),
           },
         });
@@ -283,7 +347,7 @@ export async function versionToSync(tenantId: string, sourceId: string) {
   return prisma.clientSourceVersion.findFirst({
     where: { tenantId, sourceId, status: { in: ["applying", "synced", "active"] } },
     orderBy: { number: "desc" },
-    select: { id: true, updateExisting: true },
+    select: { id: true, updateExisting: true, number: true, status: true, decisions: true },
   });
 }
 
@@ -320,37 +384,6 @@ export async function activateSyncedVersion(tenantId: string, sourceId: string, 
     prisma.clientSourceChunk.deleteMany({ where: { version: older } }),
   ]);
   return true;
-}
-
-/** The normal store, except that unchanged clients are not written and blanks do not erase. */
-export function csvSyncStore(tenantId: string, sourceId: string, base: SyncStore): SyncStore {
-  return {
-    ...base,
-    async upsertContacts(rows) {
-      const stored = await prisma.contact.findMany({
-        where: { tenantId, sourceId, externalId: { in: rows.map((r) => r.externalId) } },
-        select: { externalId: true, phone: true, name: true, mapped: true, contentHash: true, leadId: true },
-      });
-      const byId = new Map(stored.map((s) => [s.externalId, s]));
-      const changed: ContactUpsert[] = [];
-      let unchanged = 0;
-      for (const row of rows) {
-        const before = byId.get(row.externalId);
-        const change = changeFor(row, before);
-        if (change.kind !== "unchanged") {
-          changed.push(change.row);
-          continue;
-        }
-        unchanged += 1;
-        // The person may have become a lead since the last file.
-        if (row.leadId && before && before.leadId !== row.leadId) {
-          await prisma.contact.updateMany({ where: { tenantId, sourceId, externalId: row.externalId }, data: { leadId: row.leadId } });
-        }
-      }
-      const written = changed.length ? await base.upsertContacts(changed) : { created: 0, updated: 0 };
-      return { ...written, unchanged };
-    },
-  };
 }
 
 export type PublicCsvVersion = {

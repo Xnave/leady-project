@@ -6266,6 +6266,50 @@ button.crm-stage { cursor: pointer; }
 .source-stats dd { margin: 4px 0 0; font-size: var(--fs-lg); font-weight: 700; font-variant-numeric: tabular-nums; }
 .source-stats > .warn { border-color: var(--warning-line); background: var(--warning-soft); }
 .source-stats[aria-busy="true"] { opacity: 0.55; }
+.source-counts { display: flex; flex-direction: column; gap: 10px; }
+.source-counts .source-stats { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.source-counts p { margin: 0; }
+.source-count { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-elevated); color: var(--text); text-decoration: none; }
+.source-count span { color: var(--muted); font-size: var(--fs-xs); }
+.source-count strong { font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
+a.source-count:hover { border-color: var(--accent-bright); }
+a.source-count[aria-current] { border-color: var(--accent-bright); background: var(--accent-soft); }
+.source-fold > summary { display: flex; align-items: center; gap: 12px; cursor: pointer; list-style: none; }
+.source-fold > summary::-webkit-details-marker { display: none; }
+.source-fold > summary h2 { margin: 0; }
+.source-fold > summary::after { content: ""; width: 8px; height: 8px; margin-inline-start: auto; margin-block-end: 4px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); flex: none; }
+.source-fold[open] > summary::after { margin-block-end: -4px; transform: rotate(225deg); }
+.source-fold[open] > summary { margin-block-end: 14px; }
+.source-fold .source-actions { margin: 12px 0 0; }
+#clients { scroll-margin-top: 80px; }
+.source-filters { align-items: center; }
+.source-filters .crm-search { min-width: 220px; }
+.source-filters .source-filter-value { width: 180px; }
+.source-clients td { vertical-align: middle; }
+.source-clients th, .source-phone { white-space: nowrap; }
+.source-clients td:first-child { min-width: 130px; }
+/* A file can have many columns; the actions stay in reach. */
+@media (min-width: 761px) {
+  .source-clients .table-actions { position: sticky; inset-inline-end: 0; background: var(--card); }
+  .source-clients tr:hover .table-actions { background: var(--card-hover); }
+}
+.source-clients td .badge { margin-inline-start: 8px; }
+.source-clients .table-actions > * + * { margin-inline-start: 6px; }
+.source-edited { display: inline-block; width: 7px; height: 7px; margin-inline-start: 6px; border-radius: 50%; background: var(--accent-bright); }
+.source-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.source-pager p { margin: 0; }
+.source-client-form { display: flex; flex-direction: column; gap: 12px; }
+.source-pending { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; border-color: var(--warning-line); }
+.source-pending h2, .source-pending p { margin: 0; }
+.source-review { width: 100%; min-width: 0; }
+.source-review h3 { margin: 0 0 4px; font-size: var(--fs-md); }
+.source-review-all { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.source-review-list { list-style: none; max-height: 420px; margin: 10px 0 0; padding: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.source-review-list li { padding: 10px 14px; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+.source-review-list li:first-child { border-top: 0; }
+.source-review-list li > p { margin: 0; }
+.source-conflict { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; margin: 8px 0 0; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+.source-conflict legend { padding: 0; color: var(--muted); font-size: var(--fs-xs); }
 .source-campaigns { list-style: none; margin: 0; padding: 0; }
 .source-campaigns li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
 .source-campaigns li:first-child { border-top: 0; }
