@@ -1415,10 +1415,17 @@ export type UiCopy = {
         template: string;
         followUp: string;
         followUpHint: string;
-        /** "{hours}" */
-        followUpAfter: string;
+        /** "{n}" */
+        reminderTitle: string;
+        reminderAdd: string;
+        reminderAddSecond: string;
+        reminderRemove: string;
+        reminderTemplateGone: string;
+        reminderAfterOpener: string;
+        reminderAfterPrevious: string;
+        followUpTask: string;
+        followUpTaskAfter: string;
         sendGap: string;
-        followUpNone: string;
         noApproved: string;
         audience: string;
         audienceClients: string;

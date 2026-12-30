@@ -27,9 +27,6 @@ export const CHUNK_SIZE = 20;
 export const DUE_CAMPAIGNS_PER_TICK = 500;
 /** A claim this old never recorded a result. It becomes unknown and is not sent again. */
 export const STUCK_SENDING_MS = 15 * 60 * 1000;
-/** Silence before the next follow-up step. The documents reminder uses this. */
-export const FOLLOW_UP_DELAY_MS = 48 * 60 * 60 * 1000;
-
 /** Steps a run needs so the loop matches whatever budget prepare returned. */
 export function runStepCeiling(budget: number, chunkSize = CHUNK_SIZE): number {
   if (chunkSize <= 0) return 0;
@@ -190,23 +187,17 @@ export function nextCampaignPass(
 }
 
 /**
- * When the next silence step becomes due. The opener time feeds a reminder;
- * the reminder time feeds an escalate step that follows a send. Whichever is sooner.
+ * When the next silence step becomes due. `lastMessageAt[k]` is the oldest last message
+ * among silent people who already got `k` reminders. The entry after the last reminder
+ * feeds the escalate step. Whichever is sooner.
  */
-export function earliestSilenceAt(
-  steps: FollowUpStep[],
-  earliest: { openerSentAt: Date | null; reminderSentAt: Date | null },
-): Date | null {
-  const send = steps.find((step) => step.onSilence === "send" && step.templateId);
-  const escalate = steps.find((step) => step.onSilence === "escalate");
-  let at: number | null = null;
-  if (send && earliest.openerSentAt) at = earliest.openerSentAt.getTime() + send.delayMs;
-  const escalateFrom = send ? earliest.reminderSentAt : earliest.openerSentAt;
-  if (escalate && escalateFrom) {
-    const next = escalateFrom.getTime() + escalate.delayMs;
-    at = at == null ? next : Math.min(at, next);
-  }
-  return at == null ? null : new Date(at);
+export function earliestSilenceAt(steps: FollowUpStep[], lastMessageAt: (Date | null)[]): Date | null {
+  const chain = [...sendSteps(steps), ...escalateStep(steps)];
+  const due = chain.flatMap((step, k) => {
+    const from = lastMessageAt[k];
+    return from ? [from.getTime() + step.delayMs] : [];
+  });
+  return due.length ? new Date(Math.min(...due)) : null;
 }
 
 // ─── Who is skipped ─────────────────────────────────────────────────────────
@@ -441,26 +432,39 @@ export function startedAtRange(a: Extract<Audience, { kind: "clients" }>, now: D
 
 // ─── Follow-ups ─────────────────────────────────────────────────────────────
 
+/** At most this many reminders after the opener. */
+export const MAX_REMINDERS = 2;
+
 /** One step after the opener. `send` delivers its template; `escalate` opens one advisor task and stops. */
 export const followUpStepSchema = z.object({
   templateId: z.string().min(1).nullable(),
+  /** Silence since the message before this step. */
   delayMs: z.number().int().min(60_000).max(30 * 24 * 60 * 60 * 1000),
   onSilence: z.enum(["send", "escalate"]),
+  /** Variables of this step's template. Missing on older campaigns: the opener's are used. */
+  params: z.array(paramSchema).max(20).optional(),
 });
 export type FollowUpStep = z.infer<typeof followUpStepSchema>;
 
+/** The reminders, in the order they go out. */
+export function sendSteps(steps: FollowUpStep[]): FollowUpStep[] {
+  return steps.filter((step) => step.onSilence === "send" && step.templateId).slice(0, MAX_REMINDERS);
+}
+
+/** The advisor task, as a list of none or one. */
+function escalateStep(steps: FollowUpStep[]): FollowUpStep[] {
+  return steps.filter((step) => step.onSilence === "escalate").slice(0, 1);
+}
+
+export function escalateStepOf(steps: FollowUpStep[]): FollowUpStep | undefined {
+  return escalateStep(steps)[0];
+}
+
+/** Reminders first, then the task. Unreadable or incomplete steps are dropped. */
 export function parseFollowUps(raw: unknown): FollowUpStep[] {
   const parsed = z.array(followUpStepSchema).max(4).safeParse(raw);
   if (!parsed.success) return [];
-  return parsed.data.filter((step) => (step.onSilence === "send" ? Boolean(step.templateId) : true));
-}
-
-/** Reminder, then one task, for the documents sequence. A campaign with no reminder stays a single send. */
-export function documentsFollowUps(reminderTemplateId: string, delayMs = FOLLOW_UP_DELAY_MS): FollowUpStep[] {
-  return [
-    { templateId: reminderTemplateId, delayMs, onSilence: "send" },
-    { templateId: null, delayMs, onSilence: "escalate" },
-  ];
+  return [...sendSteps(parsed.data), ...escalateStep(parsed.data)];
 }
 
 export type FollowUpClock = {
@@ -468,25 +472,25 @@ export type FollowUpClock = {
   sentAt: Date | null;
   startedAt: Date | null;
   escalatedAt: Date | null;
+  /** Set while a reminder is being sent, and cleared when it is recorded. */
   reminderClaimedAt: Date | null;
+  /** The last reminder. */
   reminderSentAt: Date | null;
+  remindersSent: number;
 };
 
 /** What this row should do now. Null means wait, or the sequence is finished. */
 export function dueFollowUp(row: FollowUpClock, steps: FollowUpStep[], now: Date): "reminder" | "escalate" | "unknown_claim" | null {
   if (row.startedAt || row.escalatedAt || row.status === "unknown") return null;
-  const sendStep = steps.find((s) => s.onSilence === "send" && s.templateId);
-  const escalateStep = steps.find((s) => s.onSilence === "escalate");
-  if (row.reminderClaimedAt && !row.reminderSentAt) {
+  if (row.reminderClaimedAt) {
     return now.getTime() - row.reminderClaimedAt.getTime() >= STUCK_SENDING_MS ? "unknown_claim" : null;
   }
-  if (row.status !== "sent" || !row.sentAt) return null;
-  if (sendStep && !row.reminderSentAt) {
-    return now.getTime() - row.sentAt.getTime() >= sendStep.delayMs ? "reminder" : null;
-  }
-  const since = row.reminderSentAt ?? (sendStep ? null : row.sentAt);
-  if (escalateStep && since && now.getTime() - since.getTime() >= escalateStep.delayMs) return "escalate";
-  return null;
+  const last = row.reminderSentAt ?? row.sentAt;
+  if (row.status !== "sent" || !last) return null;
+  const reminder = sendSteps(steps)[row.remindersSent];
+  const step = reminder ?? escalateStepOf(steps);
+  if (!step || now.getTime() - last.getTime() < step.delayMs) return null;
+  return reminder ? "reminder" : "escalate";
 }
 
 /** Whole message only, and only an explicit opt-out. Ordinary one-word replies are not a stop. */

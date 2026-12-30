@@ -10,11 +10,12 @@ import {
   CAMPAIGN_SEND_GAP_DEFAULT_MS,
   CAMPAIGN_SEND_GAP_MAX_MS,
   CAMPAIGN_SEND_GAP_MIN_MS,
-  documentsFollowUps,
   followUpStepSchema,
   GOALS,
+  MAX_REMINDERS,
   nextStatus,
   paramSchema,
+  parseFollowUps,
   sendWindowSchema,
   type CampaignAction,
 } from "./rules";
@@ -42,12 +43,12 @@ export const campaignInputSchema = z.object({
   scheduledAt: z.string().datetime({ offset: true }).nullable().default(null),
   /** Null keeps the Israeli default. */
   sendWindow: sendWindowSchema.nullable().default(null),
-  /** Empty keeps a single send. A reminder template becomes one reminder, then one advisor task. */
-  followUps: z.array(followUpStepSchema).max(4).default([]),
-  /** Shorthand for the documents sequence: reminder template, then a task. */
-  reminderTemplateId: z.string().min(1).nullable().default(null),
-  /** Hours of silence before the reminder, and again before the task. */
-  followUpHours: z.number().int().min(1).max(24 * 30).default(48),
+  /** Empty keeps a single send. Otherwise up to two reminders, then an optional advisor task. */
+  followUps: z
+    .array(followUpStepSchema)
+    .refine((steps) => steps.filter((s) => s.onSilence === "send").length <= MAX_REMINDERS)
+    .refine((steps) => steps.filter((s) => s.onSilence === "escalate").length <= 1)
+    .default([]),
   /** Milliseconds between recipients. Defaults to 30 seconds. */
   sendGapMs: z.number().int().min(CAMPAIGN_SEND_GAP_MIN_MS).max(CAMPAIGN_SEND_GAP_MAX_MS).default(CAMPAIGN_SEND_GAP_DEFAULT_MS),
 });
@@ -90,22 +91,17 @@ export function expectedParamCount(body: string): number {
   return vars.length ? Math.max(...vars) : 0;
 }
 
-function stepsOf(input: CampaignInput) {
-  if (input.reminderTemplateId) return documentsFollowUps(input.reminderTemplateId, input.followUpHours * 60 * 60 * 1000);
-  return input.followUps.filter((step) => step.onSilence === "escalate" || step.templateId);
-}
-
 async function checkTemplate(tenantId: string, input: CampaignInput): Promise<CampaignError | null> {
   const template = await prisma.whatsAppTemplate.findFirst({ where: { id: input.templateId, tenantId } });
   if (!template) return "template_not_found";
   if (!isSendable(template.status)) return "template_not_approved";
   if (input.params.length !== expectedParamCount(template.body)) return "params_mismatch";
-  for (const step of stepsOf(input)) {
+  for (const step of parseFollowUps(input.followUps)) {
     if (!step.templateId) continue;
     const follow = await prisma.whatsAppTemplate.findFirst({ where: { id: step.templateId, tenantId } });
     if (!follow) return "template_not_found";
     if (!isSendable(follow.status)) return "template_not_approved";
-    if (input.params.length !== expectedParamCount(follow.body)) return "params_mismatch";
+    if ((step.params ?? input.params).length !== expectedParamCount(follow.body)) return "params_mismatch";
   }
   return null;
 }
@@ -132,7 +128,7 @@ function data(input: CampaignInput) {
     scheduledAt: input.scheduledAt ? new Date(input.scheduledAt) : null,
     sendWindow: input.sendWindow ?? Prisma.DbNull,
     sendGapMs: input.sendGapMs,
-    followUps: stepsOf(input),
+    followUps: parseFollowUps(input.followUps),
   };
 }
 
@@ -164,12 +160,12 @@ export async function updateCampaign(
   tenantId: string,
   id: string,
   raw: unknown,
-): Promise<{ ok: true; needsReconfirm?: true } | { error: CampaignError; detail?: string }> {
+): Promise<{ ok: true; needsReconfirm?: true; wake?: true } | { error: CampaignError; detail?: string }> {
   const denied = await gate(tenantId);
   if (denied) return { error: denied };
   const current = await prisma.campaign.findFirst({
     where: { id, tenantId },
-    select: { status: true, audience: true, materializedAt: true },
+    select: { status: true, audience: true, materializedAt: true, followUps: true },
   });
   if (!current) return { error: "not_found" };
   if (!["draft", "paused", "scheduled", "sending"].includes(current.status)) return { error: "not_draft" };
@@ -184,7 +180,10 @@ export async function updateCampaign(
   if (!invalidate) {
     const res = await prisma.campaign.updateMany({ where: { id, tenantId, status: current.status }, data: data(parsed.data) });
     if (res.count === 0) return { error: "not_draft" };
-    return { ok: true };
+    // A waiting campaign sleeps until the old delay, so a new one needs a run to plan the next wake.
+    const before = JSON.stringify(parseFollowUps(current.followUps));
+    const replan = current.status === "scheduled" && current.materializedAt && before !== JSON.stringify(parseFollowUps(parsed.data.followUps));
+    return replan ? { ok: true, wake: true } : { ok: true };
   }
 
   const cleared = await prisma.$transaction(async (tx) => {

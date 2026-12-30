@@ -12,15 +12,12 @@ import {
   CAMPAIGN_SEND_GAP_MIN_MS,
   DECLARATION_VERSION,
   DEFAULT_SEND_WINDOW,
-  documentsFollowUps,
-  PARAM_SOURCES,
-  parseFollowUps,
 } from "@/lib/campaigns/rules";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
+import { CampaignReminders, followUpDraft, followUpSteps } from "./CampaignReminders";
+import { specsFor, TemplateVariables } from "./TemplateVariables";
 
 type Copy = UiCopy["campaigns"]["run"];
-type Builtin = Exclude<(typeof PARAM_SOURCES)[number], "mapped">;
-const BUILTIN: Builtin[] = ["first_name", "full_name", "borrower_first_name", "business_name", "text"];
 
 export type EditorInitial = {
   id: string;
@@ -117,46 +114,6 @@ function windowSummary(window: SendWindow, names: Copy["form"]["weekdays"], clos
     i = j + 1;
   }
   return parts.join(", ");
-}
-
-function chipName(spec: ParamSpec | undefined): string {
-  if (!spec) return "first_name";
-  if (spec.source === "mapped") return spec.key || "mapped";
-  return spec.source;
-}
-
-function MessageBody({
-  body,
-  specs,
-  selected,
-  onSelect,
-}: {
-  body: string;
-  specs: ParamSpec[];
-  selected: number;
-  onSelect: (index: number) => void;
-}) {
-  const parts = body.split(/(\{\{\d+\}\})/g);
-  return (
-    <p className="campaign-template-text">
-      {parts.map((part, index) => {
-        const match = /^\{\{(\d+)\}\}$/.exec(part);
-        if (!match) return <span key={index}>{part}</span>;
-        const slot = Number(match[1]) - 1;
-        return (
-          <button
-            key={index}
-            type="button"
-            className="campaign-chip"
-            aria-pressed={selected === slot}
-            onClick={() => onSelect(slot)}
-          >
-            {`{{${chipName(specs[slot])}}}`}
-          </button>
-        );
-      })}
-    </p>
-  );
 }
 
 function PersonDialog({
@@ -339,13 +296,7 @@ export function CampaignEditor({
   const [id, setId] = useState(initial?.id ?? "");
   const [name, setName] = useState(initial?.name ?? "");
   const [templateId, setTemplateId] = useState(initial?.templateId ?? data.templates[0]?.id ?? "");
-  const [reminderTemplateId, setReminderTemplateId] = useState(
-    () => parseFollowUps(initial?.followUps).find((step) => step.onSilence === "send")?.templateId ?? "",
-  );
-  const [followHours, setFollowHours] = useState(() => {
-    const step = parseFollowUps(initial?.followUps).find((s) => s.onSilence === "send");
-    return step ? String(Math.max(1, Math.round(step.delayMs / 3_600_000))) : "48";
-  });
+  const [followUps, setFollowUps] = useState(() => followUpDraft(initial?.followUps, initial?.params ?? []));
   const [gapSeconds, setGapSeconds] = useState(() => {
     const stored = initial?.sendGapMs;
     const seconds = stored == null || stored < CAMPAIGN_SEND_GAP_MIN_MS ? CAMPAIGN_SEND_GAP_DEFAULT_MS / 1000 : Math.round(stored / 1000);
@@ -354,7 +305,6 @@ export function CampaignEditor({
   const [audienceKind, setAudienceKind] = useState<"clients" | "leads">(initialLeads.length ? "leads" : "clients");
   const [sourceId, setSourceId] = useState(initialClients?.sourceId ?? (data.sources.length === 1 ? data.sources[0].id : "all"));
   const [params, setParams] = useState<ParamSpec[]>(initial?.params ?? []);
-  const [selectedSlot, setSelectedSlot] = useState(0);
   const [days, setDays] = useState<DayDraft[]>(() => daysFromWindow(initial?.sendWindow ?? DEFAULT_SEND_WINDOW));
   const [customWhen, setCustomWhen] = useState(false);
   const [schedule, setSchedule] = useState(toLocalInput(initial?.scheduledAt ?? null));
@@ -367,20 +317,13 @@ export function CampaignEditor({
   const [toast, setToast] = useState<string | null>(null);
 
   const template = data.templates.find((t) => t.id === templateId);
-  const paramCount = template?.paramCount ?? 0;
-  const specs: ParamSpec[] = useMemo(
-    () =>
-      Array.from({ length: paramCount }, (_, i) => params[i] ?? { source: i === 0 ? "first_name" : "business_name", value: "", fallback: "", key: "" }),
-    [params, paramCount],
-  );
+  const specs = useMemo(() => specsFor(template, params), [template, params]);
   /** Fields of the chosen source, or of every source when all are included. Picked leads have none. */
   const sourceTags = useMemo(() => {
     if (audienceKind !== "clients") return [];
     const chosen = data.sources.filter((s) => sourceId === "all" || s.id === sourceId);
     return [...new Map(chosen.flatMap((s) => s.tags).map((t) => [t.key, t])).values()];
   }, [audienceKind, sourceId, data.sources]);
-  const slot = Math.min(selectedSlot, Math.max(0, paramCount - 1));
-  const active = specs[slot];
 
   const touch = () => {
     setDirty(true);
@@ -390,14 +333,6 @@ export function CampaignEditor({
 
   function setDay(weekday: number, patch: Partial<DayDraft>) {
     setDays((current) => current.map((d) => (d.weekday === weekday ? { ...d, ...patch } : d)));
-    touch();
-  }
-
-  function setSpec(i: number, patch: Partial<ParamSpec>) {
-    const next = [...specs];
-    next[i] = { ...next[i], ...patch };
-    setParams(next);
-    setSelectedSlot(i);
     touch();
   }
 
@@ -418,8 +353,6 @@ export function CampaignEditor({
             confidence: [],
             includeNoStartedAt: true,
           };
-    const hours = Math.round(Number(followHours));
-    const followUpHours = Number.isInteger(hours) && hours >= 1 && hours <= 24 * 30 ? hours : 48;
     const rawGap = Math.round(Number(gapSeconds) * 1000);
     const gapMs = Number.isInteger(rawGap)
       ? Math.min(CAMPAIGN_SEND_GAP_MAX_MS, Math.max(CAMPAIGN_SEND_GAP_MIN_MS, rawGap))
@@ -428,9 +361,7 @@ export function CampaignEditor({
     return {
       name,
       templateId,
-      reminderTemplateId: reminderTemplateId || null,
-      followUpHours,
-      followUps: reminderTemplateId ? documentsFollowUps(reminderTemplateId, followUpHours * 60 * 60 * 1000) : [],
+      followUps: followUpSteps(followUps, data.templates),
       audience,
       params: specs,
       scheduledAt: keepWhen && schedule ? new Date(schedule).toISOString() : null,
@@ -538,7 +469,6 @@ export function CampaignEditor({
             onChange={(e) => {
               setTemplateId(e.target.value);
               setParams([]);
-              setSelectedSlot(0);
               touch();
             }}
           >
@@ -550,84 +480,28 @@ export function CampaignEditor({
           </select>
         </label>
         {template ? (
-          <div className="campaign-confirm">
-            <MessageBody body={template.body || template.text} specs={specs} selected={slot} onSelect={setSelectedSlot} />
-            {paramCount > 0 ? (
-              <>
-                <p className="campaign-hint">{f.tags}</p>
-                <div className="campaign-tags">
-                  {BUILTIN.map((source) => (
-                    <button
-                      key={source}
-                      type="button"
-                      className="campaign-tag"
-                      aria-pressed={active?.source === source}
-                      onClick={() => setSpec(slot, { source, key: "" })}
-                    >
-                      {f.paramSources[source]}
-                    </button>
-                  ))}
-                  {sourceTags.map((tag) => (
-                    <button
-                      key={tag.key}
-                      type="button"
-                      className="campaign-tag"
-                      aria-pressed={active?.source === "mapped" && active.key === tag.key}
-                      onClick={() => setSpec(slot, { source: "mapped", key: tag.key })}
-                    >
-                      {tag.label}
-                    </button>
-                  ))}
-                </div>
-                {active && active.source !== "business_name" ? (
-                  <div className="campaign-row">
-                    {active.source === "text" ? (
-                      <label>
-                        {f.paramValue}
-                        <input value={active.value} maxLength={200} onChange={(e) => setSpec(slot, { value: e.target.value })} />
-                      </label>
-                    ) : null}
-                    <label>
-                      {f.paramFallback}
-                      <input value={active.fallback} maxLength={200} onChange={(e) => setSpec(slot, { fallback: e.target.value })} />
-                    </label>
-                  </div>
-                ) : null}
-              </>
-            ) : null}
+          <TemplateVariables
+            key={template.id}
+            copy={f}
+            template={template}
+            specs={specs}
+            sourceTags={sourceTags}
+            onChange={(next) => (setParams(next), touch())}
+          >
             <button type="button" className="btn-secondary" disabled={busy !== ""} onClick={() => void openPicker("preview")}>
               {f.previewPerson}
             </button>
-          </div>
+          </TemplateVariables>
         ) : null}
 
-        <div className="campaign-follow">
-          <label>
-            {f.followUp}
-            <select value={reminderTemplateId} onChange={(e) => (setReminderTemplateId(e.target.value), touch())}>
-              <option value="">{f.followUpNone}</option>
-              {data.templates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          {reminderTemplateId ? (
-            <label>
-              {f.followUpAfter}
-              <input
-                type="number"
-                min={1}
-                max={24 * 30}
-                step={1}
-                value={followHours}
-                onChange={(e) => (setFollowHours(e.target.value), touch())}
-              />
-            </label>
-          ) : null}
-          <span className="muted campaign-hint">{fillUi(f.followUpHint, { hours: followHours || "48" })}</span>
-        </div>
+        <CampaignReminders
+          copy={f}
+          templates={data.templates}
+          sourceTags={sourceTags}
+          openerParams={specs}
+          value={followUps}
+          onChange={(next) => (setFollowUps(next), touch())}
+        />
 
         <fieldset>
           <legend>{f.audience}</legend>

@@ -90,6 +90,8 @@ export async function applyCampaignDeliverySuccess(event: ZernioMessageDelivered
       contactId: true,
       leadId: true,
       threadRecordedAt: true,
+      sentAt: true,
+      params: true,
     },
   });
   if (!rows.length) return 0;
@@ -125,7 +127,8 @@ export async function applyCampaignDeliverySuccess(event: ZernioMessageDelivered
 
   const confirmed = rows.filter((r) => ids.includes(r.id) && !r.threadRecordedAt);
   if (confirmed.length) {
-    const { ensureCampaignThread } = await import("./engine");
+    const { ensureCampaignThread, sentParams } = await import("./engine");
+    const { previewText } = await import("./templates");
     for (const row of confirmed) {
       try {
         const campaign = await prisma.campaign.findFirst({
@@ -133,7 +136,7 @@ export async function applyCampaignDeliverySuccess(event: ZernioMessageDelivered
           include: { template: { select: { text: true } } },
         });
         if (!campaign) continue;
-        await ensureCampaignThread(row.tenantId, row, campaign.template.text ?? "");
+        await ensureCampaignThread(row.tenantId, row, previewText(campaign.template.text ?? "", sentParams(row.params)));
       } catch (err) {
         console.error("[campaigns] thread", err instanceof Error ? err.message : err);
       }

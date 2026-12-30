@@ -10,8 +10,6 @@ import {
   averageRowMs,
   includeInCampaignTick,
   inSendWindow,
-  documentsFollowUps,
-  FOLLOW_UP_DELAY_MS,
   earliestSilenceAt,
   nextCampaignPass,
   summarizeRunTiming,
@@ -61,17 +59,6 @@ describe("inSendWindow", () => {
   });
 });
 
-describe("documentsFollowUps", () => {
-  it("waits 48 hours by default, and uses a chosen wait for both steps", () => {
-    expect(documentsFollowUps("tpl").map((s) => s.delayMs)).toEqual([FOLLOW_UP_DELAY_MS, FOLLOW_UP_DELAY_MS]);
-    const day = 24 * 60 * 60 * 1000;
-    expect(documentsFollowUps("tpl", day)).toEqual([
-      { templateId: "tpl", delayMs: day, onSilence: "send" },
-      { templateId: null, delayMs: day, onSilence: "escalate" },
-    ]);
-  });
-});
-
 describe("nextCampaignPass", () => {
   const pass = (now: string, extra?: { status?: string; scheduledAt?: string; dailyCeiling?: boolean }) =>
     nextCampaignPass(il(now), {
@@ -107,13 +94,27 @@ describe("earliestSilenceAt", () => {
   it("wakes at the sooner of the reminder and the escalate step", () => {
     const opener = il("2026-11-05T10:00:00");
     const reminder = il("2026-11-07T10:00:00");
-    expect(earliestSilenceAt(steps, { openerSentAt: opener, reminderSentAt: null })?.toISOString()).toBe(il("2026-11-07T10:00:00").toISOString());
-    expect(earliestSilenceAt(steps, { openerSentAt: opener, reminderSentAt: reminder })?.toISOString()).toBe(il("2026-11-07T10:00:00").toISOString());
+    expect(earliestSilenceAt(steps, [opener])?.toISOString()).toBe(il("2026-11-07T10:00:00").toISOString());
+    expect(earliestSilenceAt(steps, [opener, reminder])?.toISOString()).toBe(il("2026-11-07T10:00:00").toISOString());
+  });
+
+  it("counts the second reminder from the first, and the task from the second", () => {
+    const hour = 3600_000;
+    const two = [
+      { templateId: "a", delayMs: 48 * hour, onSilence: "send" as const },
+      { templateId: "b", delayMs: 24 * hour, onSilence: "send" as const },
+      { templateId: null, delayMs: 10 * hour, onSilence: "escalate" as const },
+    ];
+    const at = il("2026-11-05T10:00:00");
+    expect(earliestSilenceAt(two, [null, at, null])?.getTime()).toBe(at.getTime() + 24 * hour);
+    expect(earliestSilenceAt(two, [null, null, at])?.getTime()).toBe(at.getTime() + 10 * hour);
+    expect(earliestSilenceAt(two, [at, at, at])?.getTime()).toBe(at.getTime() + 10 * hour);
+    expect(earliestSilenceAt(two.slice(0, 2), [null, null])).toBeNull();
   });
 
   it("uses the opener when the escalate step has no reminder", () => {
     const opener = il("2026-11-05T10:00:00");
-    expect(earliestSilenceAt([{ templateId: null, delayMs: 3600_000, onSilence: "escalate" }], { openerSentAt: opener, reminderSentAt: null })?.toISOString()).toBe(
+    expect(earliestSilenceAt([{ templateId: null, delayMs: 3600_000, onSilence: "escalate" }], [opener])?.toISOString()).toBe(
       il("2026-11-05T11:00:00").toISOString(),
     );
   });
@@ -329,13 +330,14 @@ describe("follow-ups", () => {
     escalatedAt: null,
     reminderClaimedAt: null,
     reminderSentAt: null,
+    remindersSent: 0,
   };
 
   it("waits, then reminds, then escalates, and a reply stops it", async () => {
     const { dueFollowUp, isStopReply } = await import("./rules");
     expect(dueFollowUp(row, steps, new Date("2026-11-02T09:00:00Z"))).toBeNull();
     expect(dueFollowUp(row, steps, new Date("2026-11-03T09:00:00Z"))).toBe("reminder");
-    expect(dueFollowUp({ ...row, reminderSentAt: new Date("2026-11-03T09:00:00Z") }, steps, new Date("2026-11-05T09:00:00Z"))).toBe("escalate");
+    expect(dueFollowUp({ ...row, remindersSent: 1, reminderSentAt: new Date("2026-11-03T09:00:00Z") }, steps, new Date("2026-11-05T09:00:00Z"))).toBe("escalate");
     expect(dueFollowUp({ ...row, startedAt: new Date() }, steps, new Date("2026-11-05T09:00:00Z"))).toBeNull();
     expect(isStopReply("הסר")).toBe(true);
     expect(isStopReply("הסרה")).toBe(true);
@@ -345,6 +347,24 @@ describe("follow-ups", () => {
     expect(isStopReply("הפסק")).toBe(false);
     expect(isStopReply("remove")).toBe(false);
     expect(isStopReply("בבקשה תסירו אותי")).toBe(false);
+  });
+
+  it("runs two reminders with their own delays, and ends without a task when there is none", async () => {
+    const { dueFollowUp, parseFollowUps } = await import("./rules");
+    const two = [
+      { templateId: null, delayMs: 24 * hour, onSilence: "escalate" as const },
+      { templateId: "a", delayMs: 48 * hour, onSilence: "send" as const },
+      { templateId: "b", delayMs: 24 * hour, onSilence: "send" as const },
+      { templateId: "c", delayMs: 24 * hour, onSilence: "send" as const },
+    ];
+    const parsed = parseFollowUps(two);
+    expect(parsed.map((s) => s.templateId)).toEqual(["a", "b", null]);
+    const first = { ...row, remindersSent: 1, reminderSentAt: new Date("2026-11-03T09:00:00Z") };
+    expect(dueFollowUp(first, parsed, new Date("2026-11-04T08:59:00Z"))).toBeNull();
+    expect(dueFollowUp(first, parsed, new Date("2026-11-04T09:00:00Z"))).toBe("reminder");
+    const second = { ...row, remindersSent: 2, reminderSentAt: new Date("2026-11-04T09:00:00Z") };
+    expect(dueFollowUp(second, parsed, new Date("2026-11-05T09:00:00Z"))).toBe("escalate");
+    expect(dueFollowUp(second, parsed.slice(0, 2), new Date("2026-12-05T09:00:00Z"))).toBeNull();
   });
 
   it("a claim that never recorded a reminder is unknown and not retried", async () => {

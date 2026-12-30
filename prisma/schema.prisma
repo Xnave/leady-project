@@ -840,7 +840,7 @@ model Campaign {
   sendWindow     Json?
   /// Pause between two sends, in milliseconds. Null uses the tenant setting.
   sendGapMs      Int?
-  /// Steps after the opener. [] is one send. Each step is { templateId, delayMs, onSilence: "send" | "escalate" }.
+  /// Steps after the opener. [] is one send. Each step is { templateId, delayMs, onSilence: "send" | "escalate", params? }.
   followUps      Json              @default("[]")
   /// Wall-clock milliseconds of the last worker run, including prepare, send, and the gaps between sends.
   lastRunMs      Int?
@@ -893,10 +893,13 @@ model CampaignSend {
   sentAt                 DateTime?
   /// Set when this phone replies, or sends a stop word. Later steps do not send.
   startedAt              DateTime?
-  /// The one reminder was claimed. A claim with no reminderSentAt becomes unknown.
+  /// A reminder is being sent. Cleared when it is recorded; a claim left behind becomes unknown.
   reminderClaimedAt      DateTime?
+  /// When the last reminder went out.
   reminderSentAt         DateTime?
-  /// Silence after the reminder opened one advisor task, or an unknown send did.
+  /// How many reminders went out, 0 to 2.
+  remindersSent          Int       @default(0)
+  /// Silence after the last reminder opened one advisor task, or an unknown send did.
   escalatedAt            DateTime?
   /// When the opener was stored on the lead's conversation. Null until Zernio has accepted the send and that write succeeds.
   threadRecordedAt       DateTime?

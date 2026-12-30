@@ -234,10 +234,31 @@ describe("campaignInputSchema", () => {
     expect(parsed.brief).toBe("");
     expect(parsed.batchSize).toBeNull();
     expect(parsed.sendWindow).toBeNull();
-    expect(parsed.followUpHours).toBe(48);
+    expect(parsed.followUps).toEqual([]);
     expect(parsed.sendGapMs).toBe(30_000);
     expect(parsed.audience).toMatchObject({ includeNoStartedAt: true, startedYearsAgoMin: null, confidence: [] });
     expect(parsed.params[1]).toMatchObject({ source: "mapped", key: "transaction_bank", value: "", fallback: "" });
+  });
+});
+
+describe("reminders", () => {
+  const send = (over: Record<string, unknown> = {}) => ({ templateId: "tpl2", delayMs: 48 * 3600_000, onSilence: "send", ...over });
+
+  it("accepts two reminders with their own variables, and refuses a third", async () => {
+    const own = [{ source: "business_name", value: "", fallback: "", key: "" }];
+    expect(await updateCampaign("t1", "c1", { ...draftBody, followUps: [send(), send({ params: own })] })).toEqual({ ok: true });
+    expect((campaignRow as Record<string, unknown>).followUps).toEqual([send(), send({ params: own })]);
+    expect(await updateCampaign("t1", "c1", { ...draftBody, followUps: [send(), send(), send()] })).toMatchObject({ error: "invalid" });
+  });
+
+  it("checks the reminder's own variables against its own template", async () => {
+    expect(await updateCampaign("t1", "c1", { ...draftBody, followUps: [send({ params: [] })] })).toEqual({ error: "params_mismatch" });
+  });
+
+  it("asks for a run when a waiting campaign's delays change", async () => {
+    Object.assign(campaignRow, { status: "scheduled", materializedAt: new Date(), audience: draftBody.audience, followUps: [send()] });
+    expect(await updateCampaign("t1", "c1", { ...draftBody, followUps: [send({ delayMs: 3600_000 })] })).toEqual({ ok: true, wake: true });
+    expect(await updateCampaign("t1", "c1", { ...draftBody, followUps: [send({ delayMs: 3600_000 })] })).toEqual({ ok: true });
   });
 });
 
