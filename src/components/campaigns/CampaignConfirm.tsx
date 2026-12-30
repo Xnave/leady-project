@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/crm/Icon";
 import { DECLARATION_VERSION } from "@/lib/campaigns/rules";
+import { formatPhoneDisplay } from "@/lib/leads";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 
 type Copy = UiCopy["campaigns"]["run"];
@@ -239,8 +240,8 @@ export function CampaignConfirm({
                   {people(skipped).map((p) => (
                     <li key={p.phone || p.label}>
                       <bdi>{p.label}</bdi>
-                      {p.phone && p.phone !== p.label ? <bdi className="muted"> {p.phone}</bdi> : null}
-                      {skipped ? <span className="muted"> · {reason(p.skipReason)}</span> : null}
+                      {p.phone && p.phone !== p.label ? <bdi className="muted" dir="ltr">{formatPhoneDisplay(p.phone)}</bdi> : null}
+                      {skipped ? <span className="muted">· {reason(p.skipReason)}</span> : null}
                     </li>
                   ))}
                 </ul>

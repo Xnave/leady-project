@@ -4,7 +4,7 @@ import { BellRing, CalendarClock, CheckCircle2, CircleAlert, Info, Megaphone, Me
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { Toast } from "@/components/Toast";
-import { specProblem } from "@/lib/campaigns/display";
+import { isolate, specProblem } from "@/lib/campaigns/display";
 import type { EditorData } from "@/lib/campaigns/page-data";
 import type { ReplyOutcome } from "@/lib/campaigns/outcomes";
 import type { Audience, ParamSpec, SendWindow } from "@/lib/campaigns/rules";
@@ -350,7 +350,7 @@ export function CampaignEditor({
                         <option value="all">{f.sourceAll}</option>
                         {data.sources.map((s) => (
                           <option key={s.id} value={s.id}>
-                            {fillUi(f.sourceOption, { name: s.label || s.kind, n: number(s.reachable) })}
+                            {fillUi(f.sourceOption, { name: isolate(s.label || s.kind), n: number(s.reachable) })}
                           </option>
                         ))}
                       </select>

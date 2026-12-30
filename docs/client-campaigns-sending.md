@@ -4,8 +4,8 @@ Client campaigns PR 3 (ClickUp `z8rp3ff7x6`). It builds on PR 1 (templates, add-
 
 ## Flow
 
-1. **Draft** (`/campaigns/new`): name, approved template, audience, a value for each template variable, goal, optional brief, optional batch size, optional send time, optional sending hours.
-2. **Check** (`POST /api/campaigns/runs/[id]/preview`): who gets it after the skip rules, skip counts by reason, a sample, the estimated Meta cost and the message preview. Nothing is written.
+1. **Draft** (`/campaigns/new`): name, approved template, audience, a value for each template variable, goal, optional brief, optional batch size, optional send time, optional sending hours. The side of the editor shows the messages as a real person from the chosen source would read them, reminders included (`GET /api/campaigns/preview-people`, which works before the first save). It warns when that person has no value for a variable.
+2. **Check** (`POST /api/campaigns/runs/[id]/preview`): who gets it after the skip rules, skip counts by reason, a sample, the estimated Meta cost and the message preview. Nothing is written. It opens from the Schedule button, which saves the draft first.
 3. **Confirm** (`POST /api/campaigns/runs/[id]/confirm`): the owner ticks the declaration. In one transaction the campaign stores `OwnerDeclaration` (text as shown, language, `DECLARATION_VERSION`, actor, recipient count), moves to `scheduled`, and writes one `CampaignSend` per recipient. No phone, an invalid phone, or an empty template value is a skipped row. Everyone else is queued. An audience over 20,000 is refused and the campaign stays a draft. Without the declaration, nothing is sent.
 4. **Send:**
    - Confirm and resume queue `campaigns/run.requested`. The event id is one per campaign per 15-minute slot, so a second kick in the same window does not start a second run. When a run stops for quiet hours, the daily ceiling, a future send time, a follow-up that is not due, or a queue that still has rows, `campaign-wait` sleeps until that moment and then queues the run. The sleep is outside the per-tenant lock. It does not call the app or the database. A campaign with an empty audience stays `scheduled` (`waiting_for_clients`) with no timer; the hourly client sync queues a run only after it inserted contacts for that tenant. Details: [scheduled-jobs.md](scheduled-jobs.md).
@@ -46,7 +46,7 @@ Status changes during a run (`pause`, `cancel`, the move to `sending` or `done`)
 ## Screens
 
 - `/campaigns`: campaigns list (default) and the templates tab from PR 1.
-- `/campaigns/[id]`: the editor and confirm step while a draft. After that: status, why it paused or is waiting, pause / resume / cancel, counts, skip reasons and recipients. Recipients can be filtered by progress (sent, reminder 1, reminder 2, answered) and by reply label, each with a count. The owner can change a label, send one person back to automatic, or sort everyone again; that last one keeps labels set by hand.
+- `/campaigns/[id]`: the editor and confirm step while a draft. After that: status, why it paused or is waiting, pause / resume / cancel, how it goes out (source, first message, reminders), counts, skip reasons, recipients, and the messages for a sample person. Recipients can be searched by name or phone, and filtered by progress (sent, reminder 1, reminder 2, answered) and by reply label, each with a count. The owner can change a label, send one person back to automatic, or sort everyone again; that last one keeps labels set by hand.
 - Leads page: with campaigns on, an owner or admin sees "Send campaign" for the selected leads.
 - Lead timeline: shows each campaign template sent to that lead.
 

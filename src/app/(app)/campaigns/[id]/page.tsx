@@ -142,7 +142,7 @@ export default async function CampaignPage({
             </span>
             <div>
               <span className="cmp-eyebrow">{d.path.who}</span>
-              <strong dir="auto">{from.name}</strong>
+              <strong><bdi>{from.name}</bdi></strong>
               <small>{from.size}</small>
             </div>
           </li>
@@ -152,7 +152,7 @@ export default async function CampaignPage({
             </span>
             <div>
               <span className="cmp-eyebrow">{d.path.first}</span>
-              <strong dir="auto">{c.template.title}</strong>
+              <strong><bdi>{c.template.title}</bdi></strong>
               <small>{windowSummary(campaignSendWindow(c.sendWindow), run.form.weekdays, run.form.dayClosed)}</small>
             </div>
           </li>

@@ -6883,7 +6883,7 @@ button.rules-chip:hover { border-color: var(--accent-bright); background: var(--
 .cmp-plain-list { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
 .cmp-pick-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; min-height: 40px; border-block-start: 1px solid var(--line); }
 .cmp-pick-list li:first-child { border-block-start: 0; }
-.cmp-plain-list li { padding-block: 2px; }
+.cmp-plain-list li { display: flex; flex-wrap: wrap; gap: 0 8px; padding-block: 2px; }
 .cmp-declaration { align-items: flex-start; margin: 0; padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--text); }
 
 /* Campaign page: how it goes out */
@@ -6939,7 +6939,7 @@ button.rules-chip:hover { border-color: var(--accent-bright); background: var(--
 .cmp-table td.cmp-name { font-weight: 600; }
 .cmp-table td.cmp-nowrap { white-space: nowrap; }
 .cmp-status-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.cmp-status { font-weight: 600; color: var(--text-soft); }
+.cmp-status { font-weight: 600; white-space: nowrap; color: var(--text-soft); }
 .cmp-status::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-inline-end: 7px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
 .cmp-status small { font-size: var(--fs-2xs); font-weight: 400; color: var(--muted); }
 .cmp-status.is-sent,

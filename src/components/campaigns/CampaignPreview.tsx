@@ -126,7 +126,7 @@ export function CampaignPreview({
         <div className="cmp-phone-bar">
           <Avatar name={person?.name ?? ""} />
           <div>
-            <strong dir="auto">{person ? person.name || person.phone : f.previewSample}</strong>
+            <strong><bdi>{person ? person.name || person.phone : f.previewSample}</bdi></strong>
             {person?.phone ? <small dir="ltr">{person.phone}</small> : null}
           </div>
           {person ? <small>{f.previewSample}</small> : null}

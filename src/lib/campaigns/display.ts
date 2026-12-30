@@ -75,6 +75,11 @@ export function specProblem(spec: ParamSpec, fieldKeys: string[]): boolean {
   return spec.source === "mapped" && !fieldKeys.includes(spec.key);
 }
 
+/** Keeps a name's own direction inside plain text such as an <option>, where <bdi> is not allowed. */
+export function isolate(text: string): string {
+  return `\u2068${text}\u2069`;
+}
+
 export function initials(name: string): string {
   const [first = "", second = ""] = name.trim().split(/\s+/);
   return ([...first][0] ?? "") + ([...second][0] ?? "") || "?";
