@@ -1417,14 +1417,61 @@ export type UiCopy = {
       /** Starting text the model reads. The owner can edit it. */
       outcomeDescriptions: Record<"not_relevant" | "details_received" | "postponed", string>;
       form: {
+        crumbNew: string;
+        crumbEdit: string;
+        introDraft: string;
+        introLive: string;
+        messageTitle: string;
+        messageHint: string;
+        namePlaceholder: string;
+        categories: Record<"MARKETING" | "UTILITY", string>;
+        variables: { none: string; one: string; /** "{n}" */ many: string };
+        templateView: string;
+        templateApproved: string;
+        templateFoot: string;
+        valueFor: string;
+        /** "{name}" */
+        previewMissing: string;
+        valuesTitle: string;
+        valuesHint: string;
+        /** "{n}" */
+        variableN: string;
+        sourceFields: string;
+        mappedGone: string;
+        valueMissing: string;
+        followChoices: { title: string; detail: string }[];
+        reminderNames: string[];
+        reminderMessage: string;
+        followNote: { none: string; /** "{wait}" */ task: string; stop: string };
+        repliesHint: string;
+        audienceHint: string;
+        /** "{name}" "{n}" */
+        sourceOption: string;
+        /** "{when}" */
+        sourceUpdated: string;
+        sourceSyncs: string;
+        sourceFile: string;
+        /** "{n}" */
+        audienceUpTo: string;
+        expand: string;
+        windowInvalid: string;
+        windowNone: string;
+        previewEyebrow: string;
+        previewSearch: string;
+        previewSample: string;
+        previewNobody: string;
+        previewNoMatch: string;
+        previewFirst: string;
+        /** "{wait}" */
+        previewAfter: string;
+        previewTask: string;
+        ready: { title: string; name: string; template: string; values: string; window: string; recipients: string; reminders: string; note: string };
+        scheduleSend: string;
+        saveChanges: string;
         name: string;
         template: string;
         followUp: string;
         followUpHint: string;
-        /** "{n}" */
-        reminderTitle: string;
-        reminderAdd: string;
-        reminderAddSecond: string;
         reminderRemove: string;
         reminderTemplateGone: string;
         reminderAfterOpener: string;
@@ -1455,12 +1502,7 @@ export type UiCopy = {
         paramSources: Record<"first_name" | "full_name" | "borrower_first_name" | "business_name" | "text" | "mapped", string>;
         paramValue: string;
         paramFallback: string;
-        tags: string;
-        previewPerson: string;
         previewTitle: string;
-        previewEmpty: string;
-        previewPick: string;
-        previewMissing: string;
         advanced: string;
         schedule: string;
         scheduleHint: string;
@@ -1508,6 +1550,7 @@ export type UiCopy = {
       /** Owner responsibility declaration. Versioned in DECLARATION_VERSION; change both together. */
       declaration: string;
       actions: {
+        cancelSure: string;
         pause: string;
         resume: string;
         cancel: string;
@@ -1516,6 +1559,30 @@ export type UiCopy = {
         running: string;
       };
       detail: {
+        crumb: string;
+        /** "{when}" */
+        updated: string;
+        path: { title: string; hint: string; who: string; first: string; noAnswer: string };
+        /** "{n}" */
+        people: string;
+        /** "{wait}" */
+        after: string;
+        /** "{n}" */
+        answered: string;
+        recentHint: string;
+        search: string;
+        searchPlaceholder: string;
+        all: string;
+        /** "{n}" "{total}" */
+        showing: string;
+        showMore: string;
+        messageSent: string;
+        /** "{name}" */
+        sampleFor: string;
+        agentOn: string;
+        agentOff: string;
+        /** "{labels}" */
+        sortedInto: string;
         metrics: string;
         recent: string;
         noSends: string;
@@ -1526,7 +1593,6 @@ export type UiCopy = {
         source: string;
         /** "{sent}" "{total}" */
         sentOf: string;
-        filterName: string;
         filterStatus: string;
         progress: Record<"reminder_1" | "reminder_2" | "answered", string>;
         /** "{n}" */

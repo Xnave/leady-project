@@ -1,7 +1,9 @@
 "use client";
 
+import { Plus, X } from "lucide-react";
 import { BUILTIN_OUTCOMES, isBuiltinOutcome, MAX_OUTCOMES, outcomeStage, outcomeText, type ReplyOutcome } from "@/lib/campaigns/outcomes";
 import { fillUi, type UiCopy } from "@/lib/ui";
+import { Switch } from "./Switch";
 
 type RunCopy = UiCopy["campaigns"]["run"];
 export type RepliesDraft = { agentReplies: boolean; outcomes: ReplyOutcome[] };
@@ -35,37 +37,34 @@ export function CampaignReplies({
   }
 
   return (
-    <fieldset className="campaign-reminders">
-      <legend>{f.replies}</legend>
-      <label className="choice">
-        <input
-          type="checkbox"
+    <div className="card cmp-card">
+      <div className="cmp-switch-row">
+        <Switch
           checked={agentReplies}
-          onChange={(e) =>
+          label={f.agentReplies}
+          onChange={(on) =>
             onChange({
-              agentReplies: e.target.checked,
+              agentReplies: on,
               // Without the agent, sorting the replies is what is left to do with them.
-              outcomes: !e.target.checked && !outcomes.length ? defaultOutcomes(copy) : outcomes,
+              outcomes: !on && !outcomes.length ? defaultOutcomes(copy) : outcomes,
             })
           }
         />
-        {f.agentReplies}
-      </label>
-      {agentReplies ? null : <p className="muted campaign-hint">{f.agentRepliesOff}</p>}
-      <label className="choice">
-        <input type="checkbox" checked={outcomes.length > 0} onChange={(e) => onChange({ ...value, outcomes: e.target.checked ? defaultOutcomes(copy) : [] })} />
-        {f.classify}
-      </label>
+        {agentReplies ? null : <p className="cmp-hint">{f.agentRepliesOff}</p>}
+      </div>
+      <div className="cmp-switch-row">
+        <Switch checked={outcomes.length > 0} label={f.classify} onChange={(on) => onChange({ ...value, outcomes: on ? defaultOutcomes(copy) : [] })} />
+        {outcomes.length ? <p className="cmp-hint">{f.classifyHint}</p> : null}
+      </div>
       {outcomes.length ? (
         <>
-          <p className="muted campaign-hint">{f.classifyHint}</p>
-          <ul className="campaign-outcomes">
+          <ul className="cmp-labels">
             {outcomes.map((o, index) => {
               const label = outcomeText(o.key, o.label, copy.outcomes);
               const stage = outcomeStage(o.key);
               return (
-                <li key={o.key}>
-                  <div className="campaign-outcome-name">
+                <li key={o.key} className="cmp-map">
+                  <div className="cmp-label-name">
                     {isBuiltinOutcome(o.key) ? (
                       <b>{label}</b>
                     ) : (
@@ -78,7 +77,7 @@ export function CampaignReplies({
                         onChange={(e) => edit(index, { label: e.target.value })}
                       />
                     )}
-                    {stage ? <span className="muted">{fillUi(f.outcomeStage, { stage: stages[stage] })}</span> : null}
+                    {stage ? <small className="cmp-hint">{fillUi(f.outcomeStage, { stage: stages[stage] })}</small> : null}
                   </div>
                   <textarea
                     rows={2}
@@ -90,35 +89,36 @@ export function CampaignReplies({
                   />
                   <button
                     type="button"
-                    className="btn-ghost"
+                    className="btn-icon"
                     aria-label={`${f.reminderRemove}: ${label}`}
+                    title={f.reminderRemove}
                     onClick={() => onChange({ ...value, outcomes: outcomes.filter((_, i) => i !== index) })}
                   >
-                    {f.reminderRemove}
+                    <X size={17} aria-hidden="true" />
                   </button>
                 </li>
               );
             })}
           </ul>
-          <div className="campaign-tags">
+          <div className="cmp-tags">
             {unused.map((key) => (
               <button
                 key={key}
                 type="button"
-                className="campaign-tag"
+                className="crm-fchip"
                 onClick={() => onChange({ ...value, outcomes: [...outcomes, { key, label: copy.outcomes[key], description: copy.outcomeDescriptions[key] }] })}
               >
-                + {copy.outcomes[key]}
+                <Plus size={14} aria-hidden="true" /> {copy.outcomes[key]}
               </button>
             ))}
             {outcomes.length < MAX_OUTCOMES ? (
-              <button type="button" className="campaign-tag" onClick={addOwn}>
-                + {f.outcomeAdd}
+              <button type="button" className="crm-fchip" onClick={addOwn}>
+                <Plus size={14} aria-hidden="true" /> {f.outcomeAdd}
               </button>
             ) : null}
           </div>
         </>
       ) : null}
-    </fieldset>
+    </div>
   );
 }

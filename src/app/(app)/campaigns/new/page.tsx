@@ -1,5 +1,3 @@
-import Link from "next/link";
-import { PageHeader } from "@/components/PageHeader";
 import { CampaignEditor } from "@/components/campaigns/CampaignEditor";
 import { campaignPageAccess, editorData, pickedLeadIds } from "@/lib/campaigns/page-data";
 import { termsAccepted } from "@/lib/campaigns/settings";
@@ -14,17 +12,10 @@ export default async function NewCampaignPage({ searchParams }: { searchParams: 
   if (!termsAccepted(settings)) redirect("/campaigns?tab=templates");
   const lang = await getUiLang();
   const ui = uiCopy(lang);
-  const [data, leadIds] = await Promise.all([editorData(tenantId, lang), pickedLeadIds(tenantId, (await searchParams).leads)]);
+  const leadIds = await pickedLeadIds(tenantId, (await searchParams).leads);
+  const data = await editorData(tenantId, lang, leadIds);
 
   return (
-    <div>
-      <PageHeader title={ui.campaigns.run.newCampaign} />
-      <p>
-        <Link href="/campaigns" className="btn-ghost">
-          {ui.campaigns.run.back}
-        </Link>
-      </p>
-      <CampaignEditor copy={ui.campaigns.run} stages={ui.crm.stages} lang={lang} data={data} pickedLeadIds={leadIds} initial={null} />
-    </div>
+    <CampaignEditor copy={ui.campaigns.run} stages={ui.crm.stages} lang={lang} data={data} pickedLeadIds={leadIds} initial={null} />
   );
 }

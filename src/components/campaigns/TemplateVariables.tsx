@@ -1,13 +1,17 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { CircleAlert, Eye } from "lucide-react";
+import { useState } from "react";
+import { messageWithExamples, specProblem } from "@/lib/campaigns/display";
 import type { EditorTemplate, MappedTag } from "@/lib/campaigns/page-data";
 import { PARAM_SOURCES, type ParamSpec } from "@/lib/campaigns/rules";
-import type { UiCopy } from "@/lib/ui";
+import { fillUi, type UiCopy } from "@/lib/ui";
+import { WhatsAppTag } from "./parts";
 
 type FormCopy = UiCopy["campaigns"]["run"]["form"];
 type Builtin = Exclude<(typeof PARAM_SOURCES)[number], "mapped">;
 const BUILTIN: Builtin[] = ["first_name", "full_name", "borrower_first_name", "business_name", "text"];
+const FIELD = "field:";
 
 /** One mapping per variable of the template. New variables start as the first name, then the business name. */
 export function specsFor(template: EditorTemplate | undefined, params: ParamSpec[]): ParamSpec[] {
@@ -17,112 +21,140 @@ export function specsFor(template: EditorTemplate | undefined, params: ParamSpec
   );
 }
 
-function chipName(spec: ParamSpec | undefined): string {
-  if (!spec) return "first_name";
-  if (spec.source === "mapped") return spec.key || "mapped";
-  return spec.source;
+export function variableCount(n: number, f: FormCopy): string {
+  return n === 0 ? f.variables.none : n === 1 ? f.variables.one : fillUi(f.variables.many, { n });
 }
 
-function MessageBody({
-  body,
-  specs,
-  selected,
-  onSelect,
-}: {
-  body: string;
-  specs: ParamSpec[];
-  selected: number;
-  onSelect: (index: number) => void;
-}) {
-  const parts = body.split(/(\{\{\d+\}\})/g);
-  return (
-    <p className="campaign-template-text" dir="auto">
-      {parts.map((part, index) => {
-        const match = /^\{\{(\d+)\}\}$/.exec(part);
-        if (!match) return <span key={index}>{part}</span>;
-        const slot = Number(match[1]) - 1;
-        return (
-          <button key={index} type="button" className="campaign-chip" aria-pressed={selected === slot} onClick={() => onSelect(slot)}>
-            {`{{${chipName(specs[slot])}}}`}
-          </button>
-        );
-      })}
-    </p>
-  );
-}
-
-/** The template's text, and what goes into each of its variables. */
+/** The template's text, and one row per variable for what goes into it. */
 export function TemplateVariables({
   copy: f,
   template,
   specs,
   sourceTags,
+  showErrors,
   onChange,
-  children,
 }: {
   copy: FormCopy;
   template: EditorTemplate;
   specs: ParamSpec[];
   /** Fields of the chosen client source. */
   sourceTags: MappedTag[];
+  showErrors: boolean;
   onChange: (specs: ParamSpec[]) => void;
-  children?: ReactNode;
 }) {
-  const [selected, setSelected] = useState(0);
-  const slot = Math.min(selected, Math.max(0, specs.length - 1));
-  const active = specs[slot];
+  const [marked, setMarked] = useState<number | null>(null);
+  const fieldKeys = sourceTags.map((t) => t.key);
 
-  function setSpec(patch: Partial<ParamSpec>) {
-    onChange(specs.map((spec, i) => (i === slot ? { ...spec, ...patch } : spec)));
+  function setSpec(index: number, patch: Partial<ParamSpec>) {
+    onChange(specs.map((spec, i) => (i === index ? { ...spec, ...patch } : spec)));
+  }
+
+  function token(spec: ParamSpec | undefined): string {
+    if (!spec) return "";
+    if (spec.source === "mapped") return sourceTags.find((t) => t.key === spec.key)?.label ?? f.mappedGone;
+    return f.paramSources[spec.source];
   }
 
   return (
-    <div className="campaign-confirm">
-      <MessageBody body={template.body || template.text} specs={specs} selected={slot} onSelect={setSelected} />
-      {active ? (
-        <>
-          <p className="campaign-hint">{f.tags}</p>
-          <div className="campaign-tags">
-            {BUILTIN.map((source) => (
+    <>
+      <div className="cmp-message">
+        <div className="cmp-message-head">
+          <span className="cmp-label">
+            <Eye size={15} aria-hidden="true" /> {f.templateView}
+          </span>
+          <span className="cmp-tags">
+            <WhatsAppTag />
+            <span className="cmp-tag ok">{f.templateApproved}</span>
+          </span>
+        </div>
+        <p className="cmp-blueprint" dir="auto">
+          {messageWithExamples(template.body || template.text, []).map((part, i) =>
+            part.kind === "text" ? (
+              <span key={i}>{part.text}</span>
+            ) : (
               <button
-                key={source}
+                key={i}
                 type="button"
-                className="campaign-tag"
-                aria-pressed={active.source === source}
-                onClick={() => setSpec({ source, key: "" })}
+                className="cmp-chip"
+                aria-pressed={marked === part.index}
+                onClick={() => setMarked((current) => (current === part.index ? null : part.index))}
               >
-                {f.paramSources[source]}
+                {token(specs[part.index])}
               </button>
-            ))}
-            {sourceTags.map((tag) => (
-              <button
-                key={tag.key}
-                type="button"
-                className="campaign-tag"
-                aria-pressed={active.source === "mapped" && active.key === tag.key}
-                onClick={() => setSpec({ source: "mapped", key: tag.key })}
-              >
-                {tag.label}
-              </button>
-            ))}
-          </div>
-          {active.source !== "business_name" ? (
-            <div className="campaign-row">
-              {active.source === "text" ? (
-                <label>
-                  {f.paramValue}
-                  <input value={active.value} maxLength={200} onChange={(e) => setSpec({ value: e.target.value })} />
-                </label>
-              ) : null}
-              <label>
-                {f.paramFallback}
-                <input value={active.fallback} maxLength={200} onChange={(e) => setSpec({ fallback: e.target.value })} />
-              </label>
+            ),
+          )}
+        </p>
+        {specs.length ? <p className="cmp-hint">{f.templateFoot}</p> : null}
+      </div>
+
+      {specs.length ? (
+        <div className="cmp-values">
+          <div className="cmp-values-head">
+            <div>
+              <h3>{f.valuesTitle}</h3>
+              <p className="cmp-hint">{f.valuesHint}</p>
             </div>
+            <span className="cmp-tag">{variableCount(specs.length, f)}</span>
+          </div>
+          {specs.map((spec, i) => {
+            const name = fillUi(f.variableN, { n: i + 1 });
+            const gone = spec.source === "mapped" && !fieldKeys.includes(spec.key);
+            const bad = showErrors && specProblem(spec, fieldKeys);
+            return (
+              <div key={i} className={`cmp-map${marked === i ? " marked" : ""}${bad ? " bad" : ""}`}>
+                <div className="cmp-map-name">
+                  <code dir="ltr">{`{{${i + 1}}}`}</code>
+                  <small>{name}</small>
+                </div>
+                <label>
+                  {f.valueFor}
+                  <select
+                    aria-label={`${f.valueFor}: ${name}`}
+                    value={spec.source === "mapped" ? `${FIELD}${spec.key}` : spec.source}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setSpec(i, v.startsWith(FIELD) ? { source: "mapped", key: v.slice(FIELD.length) } : { source: v as Builtin, key: "" });
+                    }}
+                  >
+                    {BUILTIN.map((source) => (
+                      <option key={source} value={source}>
+                        {f.paramSources[source]}
+                      </option>
+                    ))}
+                    {gone ? <option value={`${FIELD}${spec.key}`}>{f.mappedGone}</option> : null}
+                    {sourceTags.length ? (
+                      <optgroup label={f.sourceFields}>
+                        {sourceTags.map((tag) => (
+                          <option key={tag.key} value={`${FIELD}${tag.key}`}>
+                            {tag.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                  </select>
+                </label>
+                {spec.source === "text" ? (
+                  <label>
+                    {f.paramValue}
+                    <input value={spec.value} maxLength={200} aria-invalid={bad} onChange={(e) => setSpec(i, { value: e.target.value })} />
+                  </label>
+                ) : null}
+                {spec.source !== "business_name" && spec.source !== "text" ? (
+                  <label>
+                    {f.paramFallback}
+                    <input value={spec.fallback} maxLength={200} aria-invalid={bad} onChange={(e) => setSpec(i, { fallback: e.target.value })} />
+                  </label>
+                ) : null}
+              </div>
+            );
+          })}
+          {showErrors && specs.some((s) => specProblem(s, fieldKeys)) ? (
+            <p className="cmp-error">
+              <CircleAlert size={14} aria-hidden="true" /> {f.valueMissing}
+            </p>
           ) : null}
-        </>
+        </div>
       ) : null}
-      {children}
-    </div>
+    </>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronDown, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -36,6 +37,9 @@ type RunCopy = UiCopy["campaigns"]["run"];
 type SortKey = "name" | "phone" | "status" | "sentAt";
 type SortDir = "asc" | "desc";
 
+/** Rows added by each "show more". */
+const PAGE = 25;
+
 type Saved = { query: string; statuses: string[]; outcomes: string[] };
 
 function storageKey(campaignId: string) {
@@ -60,30 +64,25 @@ function phoneText(phone: string) {
 
 function StatusCell({
   label,
+  progress,
   status,
   error,
   skipReason,
   skipLabels,
   waErrors,
-  allowLabel,
-  allowBusy,
-  onAllow,
 }: {
   label: string;
+  progress: string;
   status: string;
   error: string;
   skipReason: string;
   skipLabels: Record<string, string>;
   waErrors: WaErrorUiCopy;
-  allowLabel: string;
-  allowBusy: boolean;
-  onAllow?: () => void;
 }) {
-  const skip = skipReason ? ` · ${skipLabels[skipReason] ?? skipReason}` : "";
   const resolved =
     (status === "failed" || status === "unknown") && error ? resolveWaSendErrorUi(error, waErrors) : null;
   return (
-    <>
+    <span className={`cmp-status is-${progress}`}>
       {resolved ? (
         <span className="campaign-tip" tabIndex={0} data-tip={resolved.tip}>
           {label}
@@ -91,14 +90,9 @@ function StatusCell({
       ) : (
         label
       )}
-      {skip}
-      {resolved?.title ? <span className="muted"> · {resolved.title}</span> : null}
-      {onAllow ? (
-        <button type="button" className="btn-secondary campaign-allow" disabled={allowBusy} onClick={onAllow}>
-          {allowLabel}
-        </button>
-      ) : null}
-    </>
+      {skipReason ? <small> · {skipLabels[skipReason] ?? skipReason}</small> : null}
+      {resolved?.title ? <small> · {resolved.title}</small> : null}
+    </span>
   );
 }
 
@@ -209,6 +203,7 @@ export function CampaignRecipients({
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir } | null>(null);
   const [allowBusyId, setAllowBusyId] = useState("");
   const [busyId, setBusyId] = useState("");
+  const [limit, setLimit] = useState(PAGE);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const progress = (row: RecipientRow) => progressOf({ status: row.status, remindersSent: row.remindersSent, answered: Boolean(row.repliedAt) });
@@ -230,11 +225,13 @@ export function CampaignRecipients({
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const digits = q.replace(/\D/g, "");
     const filtered = rows.filter((row) => {
       if (statuses.length && !statuses.includes(progress(row))) return false;
       if (picked.length && !(row.repliedAt && picked.includes(row.outcome || UNCLASSIFIED))) return false;
       if (!q) return true;
-      return row.name.toLowerCase().includes(q);
+      if (row.name.toLowerCase().includes(q)) return true;
+      return digits.length > 2 && phoneText(row.phone).replace(/\D/g, "").includes(digits);
     });
     if (!sort) return filtered;
     const dir = sort.dir === "asc" ? 1 : -1;
@@ -328,37 +325,54 @@ export function CampaignRecipients({
   ].map((o) => ({ ...o, n: counts.outcomes[o.key] ?? 0 }));
   const classified = outcomes.length > 0 || Object.keys(counts.outcomes).some((key) => key !== UNCLASSIFIED);
 
+  const page = shown.slice(0, limit);
+  const number = (n: number) => n.toLocaleString(lang);
+
   return (
-    <div className="campaign-recipients">
-      <div className="campaign-filters">
-        <label>
-          {d.filterName}
-          <input value={query} onChange={(e) => setQuery(e.target.value)} />
-        </label>
-        {outcomes.length && counts.progress.answered > 0 ? (
-          <button type="button" className="btn-secondary" disabled={busyId !== ""} aria-busy={busyId === "all"} onClick={() => void classify("")}>
-            {busyId === "all" ? d.classifying : d.classifyAgain}
-          </button>
+    <section className="card cmp-card cmp-recipients" aria-labelledby="cmp-recipients">
+      <div className="cmp-recipients-head">
+        <div>
+          <h2 id="cmp-recipients">{d.recent}</h2>
+          <p className="cmp-hint">{d.recentHint}</p>
+        </div>
+        <div className="cmp-toolbar">
+          <label>
+            {d.search}
+            <span className="cmp-search">
+              <Search size={15} aria-hidden="true" />
+              <input type="search" value={query} placeholder={d.searchPlaceholder} onChange={(e) => (setQuery(e.target.value), setLimit(PAGE))} />
+            </span>
+          </label>
+          <label>
+            {d.filterStatus}
+            <select value={statuses[0] ?? ""} onChange={(e) => (setStatuses(e.target.value ? [e.target.value] : []), setLimit(PAGE))}>
+              <option value="">{d.all}</option>
+              {PROGRESS.filter((key) => counts.progress[key] > 0 || statuses.includes(key)).map((key) => (
+                <option key={key} value={key}>
+                  {progressLabel(key)} ({number(counts.progress[key])})
+                </option>
+              ))}
+            </select>
+          </label>
+          {outcomes.length && counts.progress.answered > 0 ? (
+            <button type="button" className="btn-secondary" disabled={busyId !== ""} aria-busy={busyId === "all"} onClick={() => void classify("")}>
+              {busyId === "all" ? d.classifying : d.classifyAgain}
+            </button>
+          ) : null}
+        </div>
+        {classified ? (
+          <FilterChips label={d.answers} options={outcomeOptions} picked={picked} onToggle={(key) => (setPicked(flip(key)), setLimit(PAGE))} />
+        ) : null}
+        {note ? (
+          <p className={note.ok ? "cmp-hint" : "cmp-error"} role="status">
+            {note.text}
+          </p>
         ) : null}
       </div>
-      <FilterChips
-        label={d.filterStatus}
-        options={PROGRESS.map((key) => ({ key, label: progressLabel(key), n: counts.progress[key] }))}
-        picked={statuses}
-        onToggle={(key) => setStatuses(flip(key))}
-      />
-      {classified ? <FilterChips label={d.answers} options={outcomeOptions} picked={picked} onToggle={(key) => setPicked(flip(key))} /> : null}
-      {note ? (
-        <p className={note.ok ? "muted campaign-hint" : "campaign-error"} role="status">
-          {note.text}
-        </p>
-      ) : null}
-      {rows.length === 0 ? (
-        <p className="muted">{d.noSends}</p>
-      ) : shown.length === 0 ? (
-        <p className="muted">{d.noMatches}</p>
+      {page.length === 0 ? (
+        <p className="cmp-empty">{rows.length ? d.noMatches : d.noSends}</p>
       ) : (
-        <div className="table-wrap">
+        <div className="cmp-table">
           <table>
             <thead>
               <tr>
@@ -378,39 +392,54 @@ export function CampaignRecipients({
               </tr>
             </thead>
             <tbody>
-              {shown.map((s, index) => (
+              {page.map((s, index) => (
                 <tr key={s.id}>
                   <td className="muted">{index + 1}</td>
-                  <td>{s.leadId ? <Link href={`/leads/${encodeURIComponent(s.leadId)}`}>{s.name || "-"}</Link> : s.name || "-"}</td>
-                  <td dir="ltr" className="muted">
-                    {phoneText(s.phone) || "-"}
+                  <td className="cmp-name">{s.leadId ? <Link href={`/leads/${encodeURIComponent(s.leadId)}`}>{s.name || "-"}</Link> : s.name || "-"}</td>
+                  <td className="muted cmp-nowrap">
+                    <bdi dir="ltr">{phoneText(s.phone) || "-"}</bdi>
                   </td>
                   <td>
-                    <StatusCell
-                      label={progressLabel(progress(s))}
-                      status={s.repliedAt ? "" : s.status}
-                      error={s.error}
-                      skipReason={s.skipReason}
-                      skipLabels={copy.skipReasons}
-                      waErrors={copy.waErrors}
-                      allowLabel={d.allowAdd}
-                      allowBusy={allowBusyId === s.id}
-                      onAllow={s.status === "skipped" && s.skipReason === "not_allowlisted" ? () => void allow(s.id) : undefined}
-                    />
-                    {s.repliedAt && s.remindersSent > 0 ? <span className="muted"> · {fillUi(d.afterReminder, { n: s.remindersSent })}</span> : null}
+                    <div className="cmp-status-cell">
+                      <StatusCell
+                        label={progressLabel(progress(s))}
+                        progress={progress(s)}
+                        status={s.repliedAt ? "" : s.status}
+                        error={s.error}
+                        skipReason={s.skipReason}
+                        skipLabels={copy.skipReasons}
+                        waErrors={copy.waErrors}
+                      />
+                      {s.repliedAt && s.remindersSent > 0 ? <small className="muted">{fillUi(d.afterReminder, { n: s.remindersSent })}</small> : null}
+                      {s.status === "skipped" && s.skipReason === "not_allowlisted" ? (
+                        <button type="button" className="btn-secondary cmp-small" disabled={allowBusyId === s.id} onClick={() => void allow(s.id)}>
+                          {d.allowAdd}
+                        </button>
+                      ) : null}
+                    </div>
                   </td>
                   {classified ? (
                     <td>
                       <AnswerCell row={s} outcomes={outcomes} copy={copy} lang={lang} busy={busyId !== ""} onPick={(value) => void setOutcome(s.id, value)} />
                     </td>
                   ) : null}
-                  <td className="muted">{s.sentAt ? absTime(s.sentAt, lang) : ""}</td>
+                  <td className="muted cmp-nowrap">{s.sentAt ? absTime(s.sentAt, lang) : "-"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-    </div>
+      {shown.length ? (
+        <div className="cmp-foot">
+          <span>{fillUi(d.showing, { n: number(page.length), total: number(shown.length) })}</span>
+          {page.length < shown.length ? (
+            <button type="button" className="btn-ghost" onClick={() => setLimit((n) => n + PAGE)}>
+              {d.showMore} <ChevronDown size={15} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
 }

@@ -1,23 +1,23 @@
 "use client";
 
+import { BellRing, CalendarClock, CheckCircle2, CircleAlert, Info, Megaphone, MessagesSquare, Save, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Icon } from "@/components/crm/Icon";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { Toast } from "@/components/Toast";
-import type { EditorSource, EditorTemplate } from "@/lib/campaigns/page-data";
+import { specProblem } from "@/lib/campaigns/display";
+import type { EditorData } from "@/lib/campaigns/page-data";
 import type { ReplyOutcome } from "@/lib/campaigns/outcomes";
 import type { Audience, ParamSpec, SendWindow } from "@/lib/campaigns/rules";
-import {
-  CAMPAIGN_SEND_GAP_DEFAULT_MS,
-  CAMPAIGN_SEND_GAP_MAX_MS,
-  CAMPAIGN_SEND_GAP_MIN_MS,
-  DECLARATION_VERSION,
-  DEFAULT_SEND_WINDOW,
-} from "@/lib/campaigns/rules";
+import { CAMPAIGN_SEND_GAP_DEFAULT_MS, CAMPAIGN_SEND_GAP_MAX_MS, CAMPAIGN_SEND_GAP_MIN_MS, DEFAULT_SEND_WINDOW } from "@/lib/campaigns/rules";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
-import { CampaignReminders, followUpDraft, followUpSteps } from "./CampaignReminders";
+import { CampaignActions } from "./CampaignActions";
+import { CampaignConfirm } from "./CampaignConfirm";
+import { CampaignPreview } from "./CampaignPreview";
+import { CampaignReminders, followUpDraft, followUpSteps, hoursOf } from "./CampaignReminders";
 import { CampaignReplies, type RepliesDraft } from "./CampaignReplies";
-import { specsFor, TemplateVariables } from "./TemplateVariables";
+import { CampaignSchedule, daysFromWindow, windowFromDays, windowProblem, type DayDraft } from "./CampaignSchedule";
+import { CampaignHead, Note, SectionHead } from "./parts";
+import { specsFor, TemplateVariables, variableCount } from "./TemplateVariables";
 
 type Copy = UiCopy["campaigns"]["run"];
 
@@ -35,244 +35,11 @@ export type EditorInitial = {
   sendGapMs?: number | null;
 };
 
-type Preview = {
-  total: number;
-  eligible: number;
-  skipped: Record<string, number>;
-  sample: string[];
-  people?: { label: string; phone: string; skipReason: string | null }[];
-  costUsd: number;
-};
-type Person = { id: string; name: string; contactId: string | null; leadId: string | null };
-
 function toLocalInput(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(iso);
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
-
-type DayDraft = { weekday: number; open: boolean; start: string; end: string };
-
-function minutesToTime(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-}
-
-function timeToMinutes(value: string): number | null {
-  const match = /^(\d{2}):(\d{2})$/.exec(value);
-  if (!match) return null;
-  const h = Number(match[1]);
-  const m = Number(match[2]);
-  if (h > 24 || m > 59 || (h === 24 && m !== 0)) return null;
-  return h * 60 + m;
-}
-
-function daysFromWindow(window: SendWindow): DayDraft[] {
-  return WEEKDAYS.map((_, weekday) => {
-    const day = window.days.find((d) => d.weekday === weekday);
-    return {
-      weekday,
-      open: Boolean(day),
-      start: minutesToTime(day?.startMinute ?? 9 * 60),
-      end: minutesToTime(day?.endMinute ?? 20 * 60),
-    };
-  });
-}
-
-function windowFromDays(days: DayDraft[]): SendWindow {
-  return {
-    days: days.flatMap((d) => {
-      if (!d.open) return [];
-      const startMinute = timeToMinutes(d.start);
-      const endMinute = timeToMinutes(d.end);
-      if (startMinute == null || endMinute == null || startMinute >= endMinute) return [{ weekday: d.weekday, startMinute: -1, endMinute: -1 }];
-      return [{ weekday: d.weekday, startMinute, endMinute }];
-    }),
-  };
-}
-
-function windowSummary(window: SendWindow, names: Copy["form"]["weekdays"], closed: string): string {
-  const byDay = new Map(window.days.map((d) => [d.weekday, d]));
-  const parts: string[] = [];
-  let i = 0;
-  while (i < WEEKDAYS.length) {
-    const day = byDay.get(i);
-    const name = names[WEEKDAYS[i]];
-    if (!day) {
-      parts.push(`${name} ${closed}`);
-      i += 1;
-      continue;
-    }
-    let j = i;
-    while (j + 1 < WEEKDAYS.length) {
-      const next = byDay.get(j + 1);
-      if (!next || next.startMinute !== day.startMinute || next.endMinute !== day.endMinute) break;
-      j += 1;
-    }
-    const label = i === j ? name : `${name}–${names[WEEKDAYS[j]]}`;
-    parts.push(`${label} ${minutesToTime(day.startMinute)}–${minutesToTime(day.endMinute)}`);
-    i = j + 1;
-  }
-  return parts.join(", ");
-}
-
-function PersonDialog({
-  mode,
-  campaignId,
-  params,
-  copy,
-  onClose,
-  onAllowed,
-}: {
-  mode: "preview" | "allow";
-  campaignId: string;
-  params: ParamSpec[];
-  copy: Copy;
-  onClose: () => void;
-  onAllowed: () => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const f = copy.form;
-  const [people, setPeople] = useState<Person[]>([]);
-  const [cursor, setCursor] = useState("");
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [pickedId, setPickedId] = useState("");
-  const [filled, setFilled] = useState("");
-  const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function load(from: string) {
-    setBusy(true);
-    setError("");
-    const query = new URLSearchParams();
-    if (mode === "allow") query.set("reason", "not_allowlisted");
-    if (from) query.set("cursor", from);
-    try {
-      const res = await fetch(`/api/campaigns/runs/${encodeURIComponent(campaignId)}/audience?${query}`);
-      const out = (await res.json().catch(() => ({}))) as { people?: Person[]; nextCursor?: string | null; error?: string };
-      if (!res.ok) {
-        setError(copy.errors.failed);
-        return;
-      }
-      setPeople(out.people ?? []);
-      setCursor(from);
-      setNextCursor(out.nextCursor ?? null);
-      setPickedId("");
-      setFilled("");
-    } catch {
-      setError(copy.errors.failed);
-    } finally {
-      setLoaded(true);
-      setBusy(false);
-    }
-  }
-
-  useEffect(() => {
-    const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
-    void load("");
-    // The first page is the dialog's initial view.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [campaignId, mode]);
-
-  async function pick(person: Person) {
-    if (mode === "allow") {
-      setBusy(true);
-      setError("");
-      try {
-        const res = await fetch("/api/campaigns/allowlist", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ contactId: person.contactId, leadId: person.leadId }),
-        });
-        if (!res.ok) {
-          setError(copy.errors.failed);
-          return;
-        }
-        onAllowed();
-        await load(cursor);
-      } catch {
-        setError(copy.errors.failed);
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const res = await fetch(`/api/campaigns/runs/${encodeURIComponent(campaignId)}/preview-recipient`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ contactId: person.contactId, leadId: person.leadId, params }),
-      });
-      const out = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
-      if (out.error === "missing_param") setError(f.previewMissing);
-      else if (!res.ok || !out.text) setError(copy.errors.failed);
-      else {
-        setPickedId(person.id);
-        setFilled(out.text);
-      }
-    } catch {
-      setError(copy.errors.failed);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const title = mode === "allow" ? copy.confirm.allowTitle : f.previewTitle;
-  return (
-    <dialog
-      ref={ref}
-      className="cl-sheet"
-      aria-labelledby="campaign-people-title"
-      onClose={onClose}
-      onClick={(event) => {
-        if (event.target === ref.current) ref.current?.close();
-      }}
-    >
-      <div className="cl-sheet-body campaign-people-sheet">
-        <header className="cl-sheet-head">
-          <h2 id="campaign-people-title">{title}</h2>
-          <button type="button" className="btn-icon" aria-label={f.close} onClick={() => ref.current?.close()}>
-            <Icon name="x" />
-          </button>
-        </header>
-        <p className="muted cl-sheet-hint">{mode === "allow" ? copy.confirm.allowHint : f.previewPick}</p>
-        {filled ? <p className="campaign-template-text campaign-confirm">{filled}</p> : null}
-        {error ? <p className="campaign-error">{error}</p> : null}
-        <div className="campaign-people-scroll">
-          {loaded && people.length === 0 && !busy ? <p className="muted">{mode === "allow" ? copy.confirm.allowEmpty : f.previewEmpty}</p> : null}
-          <ul className="campaign-people">
-            {people.map((person) => (
-              <li key={person.id}>
-                <button
-                  type="button"
-                  className="campaign-person"
-                  aria-pressed={person.id === pickedId}
-                  disabled={busy}
-                  onClick={() => void pick(person)}
-                >
-                  <span>{person.name}</span>
-                  {mode === "allow" ? <span>{copy.confirm.allowAction}</span> : null}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {nextCursor ? (
-            <button type="button" className="btn-secondary" disabled={busy} onClick={() => void load(nextCursor)}>
-              {f.more}
-            </button>
-          ) : null}
-        </div>
-      </div>
-    </dialog>
-  );
 }
 
 export function CampaignEditor({
@@ -287,17 +54,17 @@ export function CampaignEditor({
   copy: Copy;
   stages: UiCopy["crm"]["stages"];
   lang: UiLang;
-  data: { templates: EditorTemplate[]; sources: EditorSource[]; hasClientSource: boolean; businessName: string; whatsappPhone: string | null };
+  data: EditorData;
   pickedLeadIds: string[];
   initial: EditorInitial | null;
   /** An already scheduled campaign: save the setup, without the first-send confirmation. */
   live?: boolean;
 }) {
   const router = useRouter();
+  const form = useRef<HTMLFormElement>(null);
   const f = copy.form;
   const initialLeads = initial?.audience.kind === "leads" ? initial.audience.leadIds : pickedLeadIds;
   const initialClients = initial?.audience.kind === "clients" ? initial.audience : null;
-  const hadCustomWhen = Boolean(initial?.scheduledAt || initial?.sendWindow);
 
   const [id, setId] = useState(initial?.id ?? "");
   const [name, setName] = useState(initial?.name ?? "");
@@ -313,39 +80,51 @@ export function CampaignEditor({
   const [sourceId, setSourceId] = useState(initialClients?.sourceId ?? (data.sources.length === 1 ? data.sources[0].id : "all"));
   const [params, setParams] = useState<ParamSpec[]>(initial?.params ?? []);
   const [days, setDays] = useState<DayDraft[]>(() => daysFromWindow(initial?.sendWindow ?? DEFAULT_SEND_WINDOW));
-  const [customWhen, setCustomWhen] = useState(false);
+  /** Untouched hours stay unset, so the campaign keeps following the default. */
+  const [ownHours, setOwnHours] = useState(Boolean(initial?.sendWindow));
   const [schedule, setSchedule] = useState(toLocalInput(initial?.scheduledAt ?? null));
-  const [busy, setBusy] = useState<"" | "save" | "check" | "confirm">("");
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const [declared, setDeclared] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [showErrors, setShowErrors] = useState(false);
   const [dirty, setDirty] = useState(!initial);
-  const [picker, setPicker] = useState<null | { mode: "preview" | "allow"; campaignId: string }>(null);
+  const [confirming, setConfirming] = useState("");
   const [toast, setToast] = useState<string | null>(null);
 
   const template = data.templates.find((t) => t.id === templateId);
   const specs = useMemo(() => specsFor(template, params), [template, params]);
-  /** Fields of the chosen source, or of every source when all are included. Picked leads have none. */
-  const sourceTags = useMemo(() => {
-    if (audienceKind !== "clients") return [];
-    const chosen = data.sources.filter((s) => sourceId === "all" || s.id === sourceId);
-    return [...new Map(chosen.flatMap((s) => s.tags).map((t) => [t.key, t])).values()];
-  }, [audienceKind, sourceId, data.sources]);
+  /** The chosen source, or every source when all are included. None for picked leads. */
+  const sources = useMemo(
+    () => (audienceKind === "clients" ? data.sources.filter((s) => sourceId === "all" || s.id === sourceId) : []),
+    [audienceKind, sourceId, data.sources],
+  );
+  const sourceTags = useMemo(() => [...new Map(sources.flatMap((s) => s.tags).map((t) => [t.key, t])).values()], [sources]);
+  const people = audienceKind === "leads" ? data.leads : sources.flatMap((s) => s.people).slice(0, 5);
+  const reachable = audienceKind === "leads" ? initialLeads.length : sources.reduce((sum, s) => sum + s.reachable, 0);
+  const number = (n: number) => n.toLocaleString(lang);
+
+  const reminderSteps = followUps.reminders.map((r) => {
+    const own = data.templates.find((t) => t.id === r.templateId);
+    return { template: own, specs: specsFor(own, r.params), hours: hoursOf(r.hours) };
+  });
+  const steps = [{ template, specs, hours: 0 }, ...reminderSteps];
+  const fieldKeys = sourceTags.map((t) => t.key);
+  const hoursProblem = windowProblem(days);
+  const ready = {
+    name: name.trim() !== "",
+    template: steps.every((s) => s.template),
+    values: steps.every((s) => s.specs.every((spec) => !specProblem(spec, fieldKeys))),
+    window: !hoursProblem,
+  };
+  const checks = ["name", "template", "values", "window"] as const;
+  const firstOpen = days.find((d) => d.open);
 
   const touch = () => {
     setDirty(true);
-    setPreview(null);
-    setDeclared(false);
+    setError("");
   };
 
-  function setDay(weekday: number, patch: Partial<DayDraft>) {
-    setDays((current) => current.map((d) => (d.weekday === weekday ? { ...d, ...patch } : d)));
-    touch();
-  }
-
   function errorText(code: string | undefined): string {
-    const key = (code ?? "failed") as keyof Copy["errors"];
-    return copy.errors[key] ?? copy.errors.failed;
+    return copy.errors[(code ?? "failed") as keyof Copy["errors"]] ?? copy.errors.failed;
   }
 
   function body() {
@@ -361,10 +140,6 @@ export function CampaignEditor({
             includeNoStartedAt: true,
           };
     const rawGap = Math.round(Number(gapSeconds) * 1000);
-    const gapMs = Number.isInteger(rawGap)
-      ? Math.min(CAMPAIGN_SEND_GAP_MAX_MS, Math.max(CAMPAIGN_SEND_GAP_MIN_MS, rawGap))
-      : CAMPAIGN_SEND_GAP_DEFAULT_MS;
-    const keepWhen = hadCustomWhen || customWhen;
     return {
       name,
       templateId,
@@ -373,342 +148,297 @@ export function CampaignEditor({
       replyOutcomes: replies.outcomes,
       audience,
       params: specs,
-      scheduledAt: keepWhen && schedule ? new Date(schedule).toISOString() : null,
-      sendWindow: keepWhen ? windowFromDays(days) : null,
-      sendGapMs: gapMs,
+      scheduledAt: schedule ? new Date(schedule).toISOString() : null,
+      sendWindow: ownHours ? windowFromDays(days) : null,
+      sendGapMs: Number.isInteger(rawGap) ? Math.min(CAMPAIGN_SEND_GAP_MAX_MS, Math.max(CAMPAIGN_SEND_GAP_MIN_MS, rawGap)) : CAMPAIGN_SEND_GAP_DEFAULT_MS,
     };
   }
 
-  async function save(e?: FormEvent): Promise<string | null> {
-    e?.preventDefault();
-    setBusy("save");
-    setMessage(null);
+  /** The browser points at an empty required field. The rest is marked on the page. */
+  function valid(needed: readonly (typeof checks)[number][]): boolean {
+    if (!form.current?.reportValidity()) return false;
+    const missing = needed.find((key) => !ready[key]);
+    if (!missing) return true;
+    setShowErrors(true);
+    setError(missing === "window" && hoursProblem ? f[hoursProblem] : `${f.ready.title}: ${f.ready[missing]}`);
+    return false;
+  }
+
+  async function save(): Promise<{ id: string; needsReconfirm: boolean } | null> {
+    setBusy(true);
+    setError("");
     try {
       const res = await fetch(id ? `/api/campaigns/runs/${encodeURIComponent(id)}` : "/api/campaigns/runs", {
         method: id ? "PUT" : "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body()),
       });
-      const out = (await res.json().catch(() => ({}))) as {
-        id?: string;
-        error?: string;
-        detail?: string;
-        needsReconfirm?: boolean;
-      };
-      if (!res.ok) {
-        setMessage({ ok: false, text: errorText(out.error) + (out.detail ? ` (${out.detail})` : "") });
+      const out = (await res.json().catch(() => ({}))) as { id?: string; error?: string; detail?: string; needsReconfirm?: boolean };
+      const savedId = id || out.id || "";
+      if (!res.ok || !savedId) {
+        setError(errorText(out.error) + (out.detail ? ` (${out.detail})` : ""));
         return null;
       }
-      const savedId = id || out.id || "";
+      setId(savedId);
       setDirty(false);
-      setMessage(null);
-      setToast(out.needsReconfirm ? f.needsReconfirm : f.saved);
-      if (out.needsReconfirm) {
-        setPreview(null);
-        setDeclared(false);
-        router.refresh();
-      } else if (!id && savedId) {
-        setId(savedId);
-        router.replace(`/campaigns/${encodeURIComponent(savedId)}`);
-      }
-      return savedId;
+      return { id: savedId, needsReconfirm: Boolean(out.needsReconfirm) };
     } catch {
-      setMessage({ ok: false, text: copy.errors.failed });
+      setError(copy.errors.failed);
       return null;
     } finally {
-      setBusy("");
+      setBusy(false);
     }
   }
 
-  async function check(savedId?: string) {
-    const target = savedId ?? (dirty ? await save() : id);
-    if (!target) return;
-    setBusy("check");
-    try {
-      const res = await fetch(`/api/campaigns/runs/${encodeURIComponent(target)}/preview`, { method: "POST" });
-      const out = (await res.json().catch(() => ({}))) as Preview & { error?: string };
-      if (!res.ok) setMessage({ ok: false, text: errorText(out.error) });
-      else setPreview(out);
-    } finally {
-      setBusy("");
-    }
-  }
+  const open = (campaignId: string) => {
+    router.replace(`/campaigns/${encodeURIComponent(campaignId)}`);
+    router.refresh();
+  };
 
-  async function confirm() {
-    if (!id || !declared) return;
-    setBusy("confirm");
-    setMessage(null);
-    try {
-      const res = await fetch(`/api/campaigns/runs/${encodeURIComponent(id)}/confirm`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ declarationAccepted: true, declarationVersion: DECLARATION_VERSION, language: lang }),
-      });
-      const out = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        setMessage({ ok: false, text: errorText(out.error) });
-        return;
-      }
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!valid(live ? checks : ["name", "window"])) return;
+    const saved = await save();
+    if (!saved) return;
+    if (saved.needsReconfirm) {
+      setToast(f.needsReconfirm);
       router.refresh();
-    } finally {
-      setBusy("");
-    }
+    } else if (live || !initial) open(saved.id);
+    else setToast(f.saved);
   }
 
-  async function openPicker(mode: "preview" | "allow") {
-    const savedId = dirty || !id ? await save() : id;
-    if (savedId) setPicker({ mode, campaignId: savedId });
+  async function scheduleSend() {
+    if (!valid(checks)) return;
+    const campaignId = dirty || !id ? (await save())?.id : id;
+    if (campaignId) setConfirming(campaignId);
   }
 
-  if (!data.templates.length) return <p className="muted">{f.noApproved}</p>;
+  const head = (
+    <CampaignHead
+      back={live && id ? `/campaigns/${encodeURIComponent(id)}` : "/campaigns"}
+      backLabel={copy.back}
+      root={copy.tabs.campaigns}
+      crumb={initial ? f.crumbEdit : f.crumbNew}
+      title={initial?.name || f.crumbNew}
+      actions={
+        data.templates.length ? (
+          <>
+            {initial && !live ? <CampaignActions id={initial.id} status="draft" copy={copy} /> : null}
+            <button type="submit" className={live ? "btn" : "btn-secondary"} disabled={busy} aria-busy={busy}>
+              <Save size={16} aria-hidden="true" /> {busy ? f.saving : live ? f.saveChanges : f.saveDraft}
+            </button>
+            {live ? null : (
+              <button type="button" className="btn" disabled={busy} onClick={() => void scheduleSend()}>
+                <CalendarClock size={16} aria-hidden="true" /> {f.scheduleSend}
+              </button>
+            )}
+          </>
+        ) : null
+      }
+    >
+      <p>{live ? f.introLive : f.introDraft}</p>
+    </CampaignHead>
+  );
 
-  const summary = windowSummary(customWhen ? windowFromDays(days) : DEFAULT_SEND_WINDOW, f.weekdays, f.dayClosed);
+  if (!data.templates.length)
+    return (
+      <div className="cmp">
+        {head}
+        <p className="muted">{f.noApproved}</p>
+      </div>
+    );
 
   return (
-    <div className="campaign-page">
-      <form className="card campaign-card" onSubmit={(e) => void save(e)}>
-        <label>
-          {f.name}
-          <input value={name} maxLength={80} required onChange={(e) => (setName(e.target.value), touch())} />
-        </label>
-        <label>
-          {f.template}
-          <select
-            value={templateId}
-            onChange={(e) => {
-              setTemplateId(e.target.value);
-              setParams([]);
-              touch();
-            }}
-          >
-            {data.templates.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        {template ? (
-          <TemplateVariables
-            key={template.id}
-            copy={f}
-            template={template}
-            specs={specs}
-            sourceTags={sourceTags}
-            onChange={(next) => (setParams(next), touch())}
-          >
-            <button type="button" className="btn-secondary" disabled={busy !== ""} onClick={() => void openPicker("preview")}>
-              {f.previewPerson}
-            </button>
-          </TemplateVariables>
+    <>
+      <form ref={form} className="cmp" onSubmit={(e) => void submit(e)}>
+        {head}
+        {error ? (
+          <p className="cmp-warning bad" role="alert">
+            <CircleAlert size={16} aria-hidden="true" /> {error}
+          </p>
         ) : null}
+        {toast ? <Toast text={toast} onDone={() => setToast(null)} /> : null}
 
-        <CampaignReminders
-          copy={f}
-          templates={data.templates}
-          sourceTags={sourceTags}
-          openerParams={specs}
-          value={followUps}
-          onChange={(next) => (setFollowUps(next), touch())}
-        />
+        <div className="cmp-grid">
+          <div className="cmp-main">
+            <section className="cmp-section" aria-labelledby="cmp-message">
+              <SectionHead icon={<Megaphone size={17} aria-hidden="true" />} id="cmp-message" title={f.messageTitle} hint={f.messageHint} />
+              <div className="card cmp-card">
+                <div className="cmp-fields">
+                  <label>
+                    {f.name}
+                    <input value={name} maxLength={80} required autoComplete="off" placeholder={f.namePlaceholder} onChange={(e) => (setName(e.target.value), touch())} />
+                  </label>
+                  <label>
+                    {f.template}
+                    <select value={templateId} onChange={(e) => (setTemplateId(e.target.value), setParams([]), touch())}>
+                      {template ? null : <option value={templateId}>{f.reminderTemplateGone}</option>}
+                      {data.templates.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title}
+                        </option>
+                      ))}
+                    </select>
+                    {template ? (
+                      <small className="cmp-hint">
+                        {f.categories[template.category as keyof typeof f.categories] ?? template.category} · {variableCount(template.paramCount, f)}
+                      </small>
+                    ) : null}
+                  </label>
+                </div>
+                {template ? (
+                  <TemplateVariables
+                    key={template.id}
+                    copy={f}
+                    template={template}
+                    specs={specs}
+                    sourceTags={sourceTags}
+                    showErrors={showErrors}
+                    onChange={(next) => (setParams(next), touch())}
+                  />
+                ) : null}
+              </div>
+            </section>
 
-        <CampaignReplies copy={copy} stages={stages} value={replies} onChange={(next) => (setReplies(next), touch())} />
+            <section className="cmp-section" aria-labelledby="cmp-follow">
+              <SectionHead icon={<BellRing size={17} aria-hidden="true" />} id="cmp-follow" title={f.followUp} hint={f.followUpHint} />
+              <CampaignReminders
+                copy={f}
+                lang={lang}
+                templates={data.templates}
+                sourceTags={sourceTags}
+                openerParams={specs}
+                showErrors={showErrors}
+                value={followUps}
+                onChange={(next) => (setFollowUps(next), touch())}
+              />
+            </section>
 
-        <fieldset>
-          <legend>{f.audience}</legend>
-          <label className="choice">
-            <input type="radio" checked={audienceKind === "clients"} disabled={!data.hasClientSource} onChange={() => (setAudienceKind("clients"), touch())} />
-            {f.audienceClients}
-          </label>
-          {!data.hasClientSource ? <p className="muted campaign-hint">{f.noClientSource}</p> : null}
-          {initialLeads.length ? (
-            <label className="choice">
-              <input type="radio" checked={audienceKind === "leads"} onChange={() => (setAudienceKind("leads"), touch())} />
-              {f.audienceLeads} · {fillUi(f.leadsPicked, { n: initialLeads.length })}
-            </label>
-          ) : null}
-          {audienceKind === "clients" && data.hasClientSource ? (
-            <>
-              <label>
-                {f.source}
-                <select value={sourceId} onChange={(e) => (setSourceId(e.target.value), touch())}>
-                  <option value="all">{f.sourceAll}</option>
-                  {data.sources.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.label || s.kind}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p className="muted campaign-hint">{f.sourceHint}</p>
-            </>
-          ) : null}
-        </fieldset>
+            <section className="cmp-section" aria-labelledby="cmp-replies">
+              <SectionHead icon={<MessagesSquare size={17} aria-hidden="true" />} id="cmp-replies" title={f.replies} hint={f.repliesHint} />
+              <CampaignReplies copy={copy} stages={stages} value={replies} onChange={(next) => (setReplies(next), touch())} />
+            </section>
 
-        <details className="campaign-advanced" onToggle={(event) => setCustomWhen(event.currentTarget.open)}>
-          <summary>
-            <span className="campaign-advanced-title">
-              <span>{f.advanced}</span>
-              <span className="campaign-advanced-chevron" aria-hidden="true" />
-            </span>
-            <span className="muted">{summary}</span>
-          </summary>
-          <label>
-            {f.schedule}
-            <input type="datetime-local" value={schedule} onChange={(e) => (setSchedule(e.target.value), touch())} />
-          </label>
-          <p className="muted campaign-hint">{f.scheduleHint}</p>
-          <fieldset>
-            <legend>{f.hours}</legend>
-            {days.map((d) => (
-              <div key={d.weekday} className="campaign-hours">
-                <label className="choice">
-                  <input type="checkbox" checked={d.open} onChange={(e) => setDay(d.weekday, { open: e.target.checked })} />
-                  {f.weekdays[WEEKDAYS[d.weekday]]}
-                </label>
-                {d.open ? (
+            <section className="cmp-section" aria-labelledby="cmp-audience">
+              <SectionHead icon={<Users size={17} aria-hidden="true" />} id="cmp-audience" title={f.audience} hint={f.audienceHint} />
+              <div className="card cmp-card">
+                {initialLeads.length ? (
+                  <div className="cmp-choices two" role="radiogroup" aria-labelledby="cmp-audience">
+                    <label className="cmp-choice">
+                      <input type="radio" name="audience" checked={audienceKind === "leads"} onChange={() => (setAudienceKind("leads"), touch())} />
+                      <span>
+                        <strong>{f.audienceLeads}</strong>
+                        <small>{fillUi(f.leadsPicked, { n: number(initialLeads.length) })}</small>
+                      </span>
+                    </label>
+                    <label className="cmp-choice">
+                      <input type="radio" name="audience" checked={audienceKind === "clients"} disabled={!data.hasClientSource} onChange={() => (setAudienceKind("clients"), touch())} />
+                      <span>
+                        <strong>{f.audienceClients}</strong>
+                        {data.hasClientSource ? null : <small>{f.noClientSource}</small>}
+                      </span>
+                    </label>
+                  </div>
+                ) : data.hasClientSource ? null : (
+                  <p className="cmp-hint">{f.noClientSource}</p>
+                )}
+                {audienceKind === "clients" && data.hasClientSource ? (
                   <>
                     <label>
-                      {f.from}
-                      <input type="time" value={d.start} onChange={(e) => setDay(d.weekday, { start: e.target.value })} />
+                      {f.source}
+                      <select value={sourceId} onChange={(e) => (setSourceId(e.target.value), touch())}>
+                        <option value="all">{f.sourceAll}</option>
+                        {data.sources.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {fillUi(f.sourceOption, { name: s.label || s.kind, n: number(s.reachable) })}
+                          </option>
+                        ))}
+                      </select>
+                      {sources.length === 1 ? (
+                        <small className="cmp-hint">
+                          {sources[0].updated ? `${fillUi(f.sourceUpdated, { when: sources[0].updated })} · ` : ""}
+                          {sources[0].syncs ? f.sourceSyncs : f.sourceFile}
+                        </small>
+                      ) : null}
                     </label>
-                    <label>
-                      {f.until}
-                      <input type="time" value={d.end} onChange={(e) => setDay(d.weekday, { end: e.target.value })} />
-                    </label>
+                    <div className="cmp-audience-foot">
+                      <Note icon={<Info size={16} aria-hidden="true" />}>{f.sourceHint}</Note>
+                      <span className="cmp-count">
+                        <Users size={16} aria-hidden="true" /> {fillUi(f.audienceUpTo, { n: number(reachable) })}
+                      </span>
+                    </div>
                   </>
-                ) : (
-                  <span className="muted">{f.dayClosed}</span>
-                )}
+                ) : null}
               </div>
-            ))}
-          </fieldset>
-          <p className="muted campaign-hint">{f.hoursHint}</p>
-          <label>
-            {f.sendGap}
-            <input
-              type="number"
-              min={CAMPAIGN_SEND_GAP_MIN_MS / 1000}
-              max={CAMPAIGN_SEND_GAP_MAX_MS / 1000}
-              step={1}
-              value={gapSeconds}
-              onChange={(e) => (setGapSeconds(e.target.value), touch())}
-            />
-          </label>
-        </details>
+            </section>
 
-        {message && !message.ok ? <p className="campaign-error">{message.text}</p> : null}
-        {toast ? <Toast text={toast} onDone={() => setToast(null)} /> : null}
-        <div className="field-form-actions">
-          <button type="submit" className="btn-secondary" disabled={busy !== ""} aria-busy={busy === "save"}>
-            {busy === "save" ? f.saving : live ? f.save : f.saveDraft}
-          </button>
+            <CampaignSchedule
+              copy={f}
+              schedule={schedule}
+              days={days}
+              gapSeconds={gapSeconds}
+              onSchedule={(next) => (setSchedule(next), touch())}
+              onDays={(next) => (setDays(next), setOwnHours(true), touch())}
+              onGap={(next) => (setGapSeconds(next), touch())}
+            />
+          </div>
+
+          <aside className="cmp-side">
+            <CampaignPreview
+              key={`${audienceKind}:${sourceId}`}
+              copy={f}
+              lang={lang}
+              businessName={data.businessName}
+              people={people}
+              searchIn={audienceKind === "clients" ? sourceId : null}
+              opener={steps[0]}
+              openerTime={schedule ? schedule.slice(11, 16) : (firstOpen?.start ?? "")}
+              reminders={reminderSteps}
+              taskHours={followUps.reminders.length && followUps.task ? hoursOf(followUps.taskHours) : null}
+            />
+            <section className="card cmp-card cmp-ready" aria-labelledby="cmp-ready">
+              <h2 id="cmp-ready">{f.ready.title}</h2>
+              <ul>
+                {checks.map((key) => (
+                  <li key={key} className={ready[key] ? "done" : ""}>
+                    {ready[key] ? <CheckCircle2 size={16} aria-hidden="true" /> : <CircleAlert size={16} aria-hidden="true" />}
+                    {f.ready[key]}
+                  </li>
+                ))}
+              </ul>
+              <dl>
+                <div>
+                  <dt>{f.source}</dt>
+                  <dd>{audienceKind === "leads" ? f.audienceLeads : sourceId === "all" ? f.sourceAll : sources[0]?.label || sources[0]?.kind || "-"}</dd>
+                </div>
+                <div>
+                  <dt>{f.ready.recipients}</dt>
+                  <dd>{number(reachable)}</dd>
+                </div>
+                <div>
+                  <dt>{f.ready.reminders}</dt>
+                  <dd>{f.followChoices[followUps.reminders.length].title}</dd>
+                </div>
+              </dl>
+              {live || checks.every((key) => ready[key]) ? null : <p className="cmp-hint">{f.ready.note}</p>}
+            </section>
+          </aside>
         </div>
       </form>
 
-      {id && !live ? (
-        <section className="card campaign-card">
-          <h2>{copy.confirm.title}</h2>
-          <button type="button" className="btn-secondary" disabled={busy !== ""} onClick={() => void check()}>
-            {busy === "check" ? copy.confirm.checking : copy.confirm.check}
-          </button>
-          {preview ? (
-            <>
-              <p>
-                <strong>
-                  {preview.eligible === preview.total
-                    ? fillUi(copy.confirm.recipients, { n: preview.eligible })
-                    : fillUi(copy.confirm.recipientsOf, { n: preview.eligible, total: preview.total })}
-                </strong>
-              </p>
-              {Object.keys(preview.skipped).length ? (
-                <div>
-                  <p className="campaign-hint">{copy.confirm.skippedTitle}</p>
-                  <ul className="campaign-issues">
-                    {Object.entries(preview.skipped).map(([reason, n]) => (
-                      <li key={reason}>
-                        {copy.skipReasons[reason as keyof Copy["skipReasons"]] ?? reason}: {n}
-                        {reason === "not_allowlisted" ? (
-                          <button type="button" className="btn-secondary campaign-allow" disabled={busy !== ""} onClick={() => void openPicker("allow")}>
-                            {copy.confirm.allowAdd}
-                          </button>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-              {(() => {
-                const people = preview.people ?? preview.sample.map((line) => ({ label: line, phone: "", skipReason: null as string | null }));
-                const willGet = people.filter((p) => !p.skipReason);
-                const wont = people.filter((p) => p.skipReason);
-                if (!willGet.length && !wont.length) return null;
-                return (
-                  <div className="campaign-preview-people">
-                    {willGet.length ? (
-                      <>
-                        <p className="campaign-hint">{copy.confirm.sampleWillGet}</p>
-                        <ul className="campaign-issues">
-                          {willGet.map((p) => (
-                            <li key={`ok-${p.phone || p.label}`}>
-                              {p.label}
-                              {p.phone && p.label !== p.phone ? <span className="muted"> · {p.phone}</span> : null}
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    ) : null}
-                    {wont.length ? (
-                      <>
-                        <p className="campaign-hint">{copy.confirm.sampleSkipped}</p>
-                        <ul className="campaign-issues">
-                          {wont.map((p) => (
-                            <li key={`skip-${p.phone || p.label}`}>
-                              {p.label}
-                              {p.phone ? <span className="muted"> · {p.phone}</span> : null}
-                              {" — "}
-                              {copy.skipReasons[p.skipReason as keyof Copy["skipReasons"]] ?? p.skipReason}
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    ) : null}
-                  </div>
-                );
-              })()}
-              <p>{fillUi(copy.confirm.cost, { usd: preview.costUsd.toFixed(2) })}</p>
-              <p className="muted campaign-hint">{copy.confirm.costHint}</p>
-              <p className="muted campaign-hint">{copy.confirm.rulesNote}</p>
-              <label className="choice campaign-declaration">
-                <input type="checkbox" checked={declared} onChange={(e) => setDeclared(e.target.checked)} />
-                {copy.declaration}
-              </label>
-              <div className="field-form-actions">
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy !== "" || !declared || preview.eligible === 0 || dirty}
-                  aria-busy={busy === "confirm"}
-                  onClick={() => void confirm()}
-                >
-                  {busy === "confirm" ? copy.confirm.confirming : copy.confirm.confirm}
-                </button>
-              </div>
-            </>
-          ) : null}
-        </section>
-      ) : null}
-
-      {picker ? (
-        <PersonDialog
-          mode={picker.mode}
-          campaignId={picker.campaignId}
-          params={specs}
+      {confirming ? (
+        <CampaignConfirm
+          campaignId={confirming}
           copy={copy}
-          onClose={() => setPicker(null)}
-          onAllowed={() => void check(picker.campaignId)}
+          lang={lang}
+          onConfirmed={() => open(confirming)}
+          onClose={() => {
+            setConfirming("");
+            // A campaign saved from the "new" page now has its own address.
+            if (!initial) open(confirming);
+          }}
         />
       ) : null}
-    </div>
+    </>
   );
 }

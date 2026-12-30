@@ -10,12 +10,14 @@ import {
   CAMPAIGN_SEND_GAP_DEFAULT_MS,
   CAMPAIGN_SEND_GAP_MAX_MS,
   CAMPAIGN_SEND_GAP_MIN_MS,
+  escalateStepOf,
   followUpStepSchema,
   GOALS,
   MAX_REMINDERS,
   nextStatus,
   paramSchema,
   parseFollowUps,
+  sendSteps,
   sendWindowSchema,
   type CampaignAction,
 } from "./rules";
@@ -234,15 +236,32 @@ export async function audiencePage(
   return pageAudience(campaign, opts);
 }
 
-export async function previewRecipient(
-  tenantId: string,
-  id: string,
-  who: { contactId?: string | null; leadId?: string | null },
-  paramsOverride?: unknown,
-) {
-  const campaign = await prisma.campaign.findFirst({ where: { id, tenantId }, include: { template: templateText } });
-  if (!campaign) return { error: "not_found" as const };
-  return fillAudienceMessage(campaign, who, new Date(), paramsOverride);
+export type CampaignMessage = { title: string; text: string; delayMs: number };
+
+/** The opener and each reminder, filled for one person. Variables stay as they are when there is nobody, or a value is missing. */
+export async function campaignMessages(
+  campaign: Parameters<typeof fillAudienceMessage>[0] & { followUps: unknown; template: { title: string; text: string } },
+  who: { contactId: string | null; leadId: string | null } | null,
+): Promise<{ opener: CampaignMessage; reminders: CampaignMessage[]; taskAfterMs: number | null }> {
+  const steps = parseFollowUps(campaign.followUps);
+  const reminders = sendSteps(steps);
+  const templates = reminders.length
+    ? await prisma.whatsAppTemplate.findMany({
+        where: { tenantId: campaign.tenantId, id: { in: reminders.flatMap((r) => r.templateId ?? []) } },
+        select: { id: true, title: true, text: true, category: true },
+      })
+    : [];
+  const fill = async (template: { title: string; text: string; category: string }, params: unknown, delayMs: number): Promise<CampaignMessage> => {
+    const filled = who ? await fillAudienceMessage({ ...campaign, template }, who, new Date(), params) : null;
+    return { title: template.title, text: filled && "text" in filled ? filled.text : template.text, delayMs };
+  };
+  return {
+    opener: await fill(campaign.template, campaign.params, 0),
+    reminders: await Promise.all(
+      reminders.map((r) => fill(templates.find((t) => t.id === r.templateId) ?? { title: "", text: "", category: "" }, r.params ?? campaign.params, r.delayMs)),
+    ),
+    taskAfterMs: escalateStepOf(steps)?.delayMs ?? null,
+  };
 }
 
 function digits(value: string): string {

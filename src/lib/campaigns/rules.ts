@@ -347,7 +347,6 @@ export function borrowerFirstName(mapped: unknown, contactName: string): string 
   return fromChecklist || firstName(contactName);
 }
 
-/** Values for {{1}}..{{n}} in order, or null when one would be empty (Meta rejects empty params). */
 function mappedValue(mapped: unknown, key: string): string {
   if (!key) return "";
   const raw = asRecord(mapped)[key];
@@ -356,24 +355,26 @@ function mappedValue(mapped: unknown, key: string): string {
   return "";
 }
 
-export function resolveParams(
-  specs: ParamInput[],
-  who: { name: string; businessName: string; mapped?: unknown },
-): string[] | null {
-  const out: string[] = [];
-  for (const spec of specs) {
-    let v = "";
-    if (spec.source === "first_name") v = firstName(who.name);
-    else if (spec.source === "full_name") v = who.name.trim();
-    else if (spec.source === "borrower_first_name") v = borrowerFirstName(who.mapped, who.name);
-    else if (spec.source === "business_name") v = who.businessName.trim();
-    else if (spec.source === "mapped") v = mappedValue(who.mapped, spec.key ?? "");
-    else v = (spec.value ?? "").trim();
-    if (!v) v = (spec.fallback ?? "").trim();
-    if (!v) return null;
-    out.push(v.slice(0, 200));
-  }
-  return out;
+export type ParamWho = { name: string; businessName: string; mapped?: unknown };
+
+/** One variable for one person. An empty value means they have none and there is no fallback. */
+export function resolveParam(spec: ParamInput, who: ParamWho): { value: string; fallback: boolean } {
+  let v = "";
+  if (spec.source === "first_name") v = firstName(who.name);
+  else if (spec.source === "full_name") v = who.name.trim();
+  else if (spec.source === "borrower_first_name") v = borrowerFirstName(who.mapped, who.name);
+  else if (spec.source === "business_name") v = who.businessName.trim();
+  else if (spec.source === "mapped") v = mappedValue(who.mapped, spec.key ?? "");
+  else v = (spec.value ?? "").trim();
+  if (v) return { value: v.slice(0, 200), fallback: false };
+  const fallback = (spec.fallback ?? "").trim().slice(0, 200);
+  return { value: fallback, fallback: fallback !== "" };
+}
+
+/** Values for {{1}}..{{n}} in order, or null when one would be empty (Meta rejects empty params). */
+export function resolveParams(specs: ParamInput[], who: ParamWho): string[] | null {
+  const values = specs.map((spec) => resolveParam(spec, who).value);
+  return values.every(Boolean) ? values : null;
 }
 
 // ─── Audience ───────────────────────────────────────────────────────────────
