@@ -214,6 +214,22 @@ describe("keep rules", () => {
     expect(result.counts.skipped).toBe(5);
   });
 
+  it("adds newly matched fields to frozen clients on a full sync only", async () => {
+    const { store, contacts } = memoryStore();
+    const filled: string[][] = [];
+    store.fillMissing = async (rows) => (filled.push(rows.map((r) => String(r.mapped.city ?? ""))), 1);
+    const config = { freezeAfterFirstSync: true, columns: [{ column: "town", key: "city" }], pageSize: 5 };
+    const connector = createFakeConnector({ clients: FAKE_CLIENTS.map((c) => (c.externalId === "c2" ? { ...c, name: "Renamed", raw: { town: "Haifa" } } : c)) });
+    await runSync(input(createFakeConnector(), store, config));
+    expect(filled).toEqual([]);
+    const full = await runSync(input(connector, store, config));
+    expect(filled).toEqual([["", "Haifa", "", "", ""]]);
+    expect(full.counts).toMatchObject({ updated: 1, skipped: 4, synced: 1 });
+    expect(contacts.get("c2")?.name).toBe("Avi Cohen");
+    await runSync({ ...input(connector, store, config), updatedSince: new Date("2026-11-01") });
+    expect(filled).toHaveLength(1);
+  });
+
   it("still repairs invalid phones when freezeAfterFirstSync is on", async () => {
     const { store, contacts } = memoryStore();
     await runSync(input(undefined, store, { freezeAfterFirstSync: true }));

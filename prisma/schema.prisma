@@ -52,6 +52,7 @@ model Tenant {
   rapidDemos           RapidDemo[]
   alertSettings        TenantAlertSettings?
   clientSources        ClientSource[]
+  clientSourceVersions ClientSourceVersion[]
   contacts             Contact[]
   dossiers             Dossier[]
   leadDocuments        LeadDocument[]
@@ -239,6 +240,8 @@ model Lead {
   snoozedUntil      DateTime?
   nextStepText      String?
   nextStepAt        DateTime?
+  /// manual | auto (from a campaign reply) | done (a person closed the last one). "" on older rows, treated as manual.
+  nextStepSource    String    @default("")
   lastLeadMessageAt DateTime?
   lastOutboundAt    DateTime?
   createdAt      DateTime @default(now())
@@ -643,15 +646,62 @@ model ClientSource {
   status         String    @default("idle")
   lastError      String    @default("")
   lastSyncAt     DateTime?
+  /// When the last sync began. Clients written or seen since then are "this sync" on the source page.
+  syncStartedAt  DateTime?
   /** Counts from the last finished sync: synced, created, updated, noPhone, invalidPhone, duplicatePhone, linkedLeads. */
   lastSyncStats  Json      @default("{}")
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
   contacts Contact[]
+  versions ClientSourceVersion[]
 
   @@index([tenantId])
   @@index([tenantId, kind])
+}
+
+/// One uploaded file of a CSV source.
+model ClientSourceVersion {
+  id             String       @id @default(cuid())
+  tenantId       String
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sourceId       String
+  source         ClientSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  /// 1, 2, 3... within the source.
+  number         Int
+  fileName       String       @default("")
+  /// SHA-256 of the uploaded bytes.
+  fileHash       String
+  /// applying | synced | active | superseded. Synced = every chunk was written; active follows when the sync finishes.
+  status         String       @default("applying")
+  /// Source config (columns and identity) this version was applied with.
+  mapping        Json         @default("{}")
+  /// Off: people already stored are left as they are, and only new ones are added.
+  updateExisting Boolean      @default(true)
+  rowCount       Int          @default(0)
+  /// File checks (duplicate, invalid) and, once applied, created / updated / unchanged.
+  stats          Json         @default("{}")
+  /// The owner's answers for this file, by external id: which value wins, and who removed is added back.
+  decisions      Json         @default("{}")
+  createdBy      String       @default("")
+  createdAt      DateTime     @default(now())
+  appliedAt      DateTime?
+
+  chunks ClientSourceChunk[]
+
+  @@unique([sourceId, number])
+  @@index([tenantId, sourceId, status])
+}
+
+/// Rows of one version, one chunk per sync page. Deleted when a newer version becomes active.
+model ClientSourceChunk {
+  id        String              @id @default(cuid())
+  versionId String
+  version   ClientSourceVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  index     Int
+  rows      Json
+
+  @@unique([versionId, index])
 }
 
 /**
@@ -684,6 +734,21 @@ model Contact {
   sourceUpdatedAt    DateTime?
   /** Stored client that now matches a skip rule (e.g. archived): still synced, left out of audiences. */
   skipped            Boolean      @default(false)
+  /** Hash of the stored values. A CSV sync skips the write when it is unchanged. "" = not computed. */
+  contentHash        String       @default("")
+  /// CSV version that added this client.
+  addedVersion       Int?
+  /// Fields the owner changed by hand, each with what the source had at that time.
+  edits              Json         @default("{}")
+  /// Removed from the list by the owner. Kept, so a later sync asks before adding them back.
+  removedAt          DateTime?
+  /// A sync brought something the owner has to decide on. `review` holds it.
+  needsReview        Boolean      @default(false)
+  review             Json         @default("{}")
+  /// Values of a removed client the owner already said no to. The same values do not ask again.
+  reviewedHash       String       @default("")
+  /// Last sync that included this client, written or not.
+  seenAt             DateTime?
   leadId             String?
   lead               Lead?        @relation(fields: [leadId], references: [id], onDelete: SetNull)
   syncedAt           DateTime     @default(now())
@@ -693,6 +758,7 @@ model Contact {
   @@unique([tenantId, sourceId, externalId])
   @@index([tenantId, phone])
   @@index([tenantId, startedAt])
+  @@index([sourceId, createdAt])
   campaignSends      CampaignSend[]
 
   @@index([leadId])
@@ -794,8 +860,12 @@ model Campaign {
   sendWindow     Json?
   /// Pause between two sends, in milliseconds. Null uses the tenant setting.
   sendGapMs      Int?
-  /// Steps after the opener. [] is one send. Each step is { templateId, delayMs, onSilence: "send" | "escalate" }.
+  /// Steps after the opener. [] is one send. Each step is { templateId, delayMs, onSilence: "send" | "escalate", params? }.
   followUps      Json              @default("[]")
+  /// Off: the agent stays silent for people whose last campaign message came from this campaign.
+  agentReplies   Boolean           @default(true)
+  /// Labels for replies: [{ key, label, description }]. [] means replies are not classified.
+  replyOutcomes  Json              @default("[]")
   /// Wall-clock milliseconds of the last worker run, including prepare, send, and the gaps between sends.
   lastRunMs      Int?
   /// Wall-clock milliseconds of the send chunks, including the pause between recipients.
@@ -847,13 +917,32 @@ model CampaignSend {
   sentAt                 DateTime?
   /// Set when this phone replies, or sends a stop word. Later steps do not send.
   startedAt              DateTime?
-  /// The one reminder was claimed. A claim with no reminderSentAt becomes unknown.
+  /// A reminder is being sent. Cleared when it is recorded; a claim left behind becomes unknown.
   reminderClaimedAt      DateTime?
+  /// When the last reminder went out.
   reminderSentAt         DateTime?
-  /// Silence after the reminder opened one advisor task, or an unknown send did.
+  /// How many reminders went out, 0 to 2.
+  remindersSent          Int       @default(0)
+  /// Silence after the last reminder opened one advisor task, or an unknown send did.
   escalatedAt            DateTime?
   /// When the opener was stored on the lead's conversation. Null until Zernio has accepted the send and that write succeeds.
   threadRecordedAt       DateTime?
+  /// First and newest message from this person after the send. startedAt is also set for people who were stopped without answering.
+  repliedAt              DateTime?
+  lastReplyAt            DateTime?
+  /// Label key of the reply: not_relevant | details_received | postponed | unclear | one of the owner's. "" = not classified.
+  outcome                String    @default("")
+  /// The label as it was when it was given, for labels the owner typed.
+  outcomeLabel           String    @default("")
+  outcomeReason          String    @default("")
+  /// auto | manual. A manual label is never replaced by a run.
+  outcomeSource          String    @default("")
+  outcomeAt              DateTime?
+  /// The newest message the automatic label has read. A run that read less does not overwrite it.
+  outcomeThroughAt       DateTime?
+  /// The last next step the classifier suggested.
+  suggestedStepText      String?
+  suggestedStepAt        DateTime?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 

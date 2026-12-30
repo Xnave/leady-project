@@ -1,5 +1,5 @@
 import type { FlowDefinition } from "@/lib/flow/types";
-import { isPipelineStage, type StageSignal } from "./types";
+import { isPipelineStage, type PipelineStage, type StageSignal } from "./types";
 
 export type SignalSnapshot = {
   flow: FlowDefinition | null;
@@ -11,6 +11,8 @@ export type SignalSnapshot = {
   requests: { status: string; kind: string }[];
   /** The bot sent the lead a self-serve booking link (no request to approve). */
   linkSent?: boolean;
+  /** Where the lead's answer to a campaign puts them. */
+  campaignReply?: PipelineStage | null;
 };
 
 export type SignalProvider = (s: SignalSnapshot) => StageSignal[];
@@ -56,6 +58,8 @@ export function collectSignals(s: SignalSnapshot): StageSignal[] {
   }
 
   if (s.linkSent) out.push({ stage: "link_sent", reason: "link_sent" });
+
+  if (s.campaignReply) out.push({ stage: s.campaignReply, reason: "campaign_reply" });
 
   for (const r of s.requests) {
     if (r.status === "pending") out.push({ stage: "pending", reason: `request:${r.kind}:pending` });

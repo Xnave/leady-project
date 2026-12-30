@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { outcomeStage } from "@/lib/campaigns/outcomes";
 import { prisma } from "@/lib/db";
 import type { FlowDefinition } from "@/lib/flow/types";
 import { REQUEST_APPROVAL_TASK } from "@/lib/requests";
@@ -31,6 +32,12 @@ export async function loadLeadStateSnapshot(
           OR: [OPEN_HANDOFF_TASK, OPEN_APPROVAL_TASK, { type: RESERVATION_LINK_SENT_TASK }],
         },
         select: { type: true, createdAt: true },
+      },
+      campaignSends: {
+        where: { outcome: { not: "" } },
+        orderBy: { sentAt: "desc" },
+        take: 1,
+        select: { outcome: true, lastReplyAt: true },
       },
     },
   });
@@ -73,6 +80,10 @@ export async function loadLeadStateSnapshot(
   const lastRequestChangeAt = latest(...lead.requests.map((r) => r.updatedAt));
   const linkSent = lead.hitlTasks.some((t) => t.type === RESERVATION_LINK_SENT_TASK);
 
+  // A label describes the replies it was given for. Once the lead writes outside the campaign it no longer applies.
+  const reply = lead.campaignSends[0];
+  const replyIsCurrent = Boolean(reply && (!lastLeadMessageAt || (reply.lastReplyAt && reply.lastReplyAt >= lastLeadMessageAt)));
+
   return {
     current: {
       pipelineStage: isPipelineStage(lead.pipelineStage) ? lead.pipelineStage : "new",
@@ -94,6 +105,7 @@ export async function loadLeadStateSnapshot(
       hasAgentReply: lastOutboundAt != null || lastAt("agent") != null,
       requests: lead.requests.map((r) => ({ status: r.status, kind: r.kind })),
       linkSent,
+      campaignReply: replyIsCurrent ? outcomeStage(reply.outcome) : null,
     },
     openHandoffSince: oldest(false),
     pendingApprovalSince: oldest(true),

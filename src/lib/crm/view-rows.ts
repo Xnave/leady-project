@@ -124,6 +124,12 @@ const rowInclude = {
   // A client is a lead whose document file was matched in Smart NPV. Campaign
   // contacts (client sources) are a separate list and do not mark a lead.
   dossiers: { where: { smartClientId: { not: "" } }, select: { id: true }, take: 1 },
+  campaignSends: {
+    where: { outcome: { not: "" } },
+    orderBy: { sentAt: "desc" },
+    take: 1,
+    select: { outcome: true, outcomeLabel: true, campaign: { select: { name: true } } },
+  },
 } satisfies Prisma.LeadInclude;
 
 type RowLead = Prisma.LeadGetPayload<{ include: typeof rowInclude }>;
@@ -143,6 +149,8 @@ function rowInput(lead: RowLead, lang: UiLang, labels: Record<string, string>): 
     snoozedUntil: lead.snoozedUntil,
     nextStepText: lead.nextStepText,
     nextStepAt: lead.nextStepAt,
+    nextStepSource: lead.nextStepSource,
+    campaignReply: lead.campaignSends[0] ?? null,
     lastLeadMessageAt: lead.lastLeadMessageAt,
     lastOutboundAt: lead.lastOutboundAt,
     updatedAt: lead.updatedAt,

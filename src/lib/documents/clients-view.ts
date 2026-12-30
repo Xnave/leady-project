@@ -20,7 +20,7 @@ import { docLabel, stageLabel, type RulesDocument } from "./rules";
 import { nextCollectionStageId, releasedStageId } from "./mortgage-rules";
 import { isOutstanding, type DossierState, type SlotState } from "./validate";
 import { CLIENT_TASK_REASONS, CHECKLIST_REVIEW_REASON, leadReplyLang } from "./review-task";
-import { getConnector } from "@/lib/client-sources/registry";
+import { sourceFields } from "@/lib/client-sources/registry";
 
 export const CLIENT_TABS = ["needs", "invited", "collecting", "done", "all"] as const;
 export type ClientTab = (typeof CLIENT_TABS)[number];
@@ -508,12 +508,11 @@ function simpleFields(value: Prisma.JsonValue): Record<string, string> {
  * (status id, archived, deal year) are left out; the deal date has its own row.
  */
 function crmDetails(
-  contact: { startedAt: Date | null; mapped: Prisma.JsonValue; source: { kind: string; label: string } },
+  contact: { startedAt: Date | null; mapped: Prisma.JsonValue; source: { kind: string; label: string; config: Prisma.JsonValue } },
   lang: "en" | "he",
 ): NonNullable<ClientCaseDTO["contact"]> {
-  const connector = getConnector(contact.source.kind);
   const values = simpleFields(contact.mapped);
-  const fields = (connector?.fieldCatalog ?? [])
+  const fields = sourceFields(contact.source)
     .filter((def) => def.type === "text" && !def.derived && !def.key.endsWith("_id") && values[def.key])
     .filter((def) => !/\((?:קוד|code)\)|\bid\b/i.test(def.label[lang]))
     .map((def) => ({ key: def.key, label: def.label[lang], value: values[def.key] }));
@@ -555,7 +554,7 @@ export async function loadClientCase(opts: {
       tenantId,
       OR: [{ leadId: lead.id }, ...(sent?.contactId ? [{ id: sent.contactId }] : [])],
     },
-    select: { id: true, name: true, phone: true, leadId: true, startedAt: true, mapped: true, source: { select: { kind: true, label: true } } },
+    select: { id: true, name: true, phone: true, leadId: true, startedAt: true, mapped: true, source: { select: { kind: true, label: true, config: true } } },
   });
   if (contact && !contact.leadId) {
     await prisma.contact.updateMany({ where: { id: contact.id, tenantId, leadId: null }, data: { leadId: lead.id } });

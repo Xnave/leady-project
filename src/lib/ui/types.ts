@@ -13,7 +13,9 @@ export type BookingStanceUiId = "passive" | "proactive";
 /** Operator copy for the CRM (leads v2). Placeholders like `{n}`, `{h}`, `{stage}`,
  * `{when}`, `{actor}` and `{time}` are filled with `fillUi`. */
 export type CrmCopy = {
-  stages: Record<"new" | "talking" | "qualified" | "link_sent" | "pending" | "won" | "lost" | "not_relevant", string>;
+  stages: Record<"new" | "talking" | "qualified" | "link_sent" | "pending" | "won" | "postponed" | "lost" | "not_relevant", string>;
+  /** "{campaign}" */
+  campaignReply: string;
   wonByCapability: Record<string, string>;
   tabs: Record<"needs" | "cold" | "active" | "won" | "closed" | "all", string>;
   cols: { lead: string; stage: string; stand: string; followUp: string; last: string };
@@ -781,8 +783,176 @@ export type UiCopy = {
   };
   /** Tenant CRM clients (client campaigns PR 2): admin connect screen and the Clients tab. */
   clientSources: {
+    /** The tenant's own list, details and new-source screens. */
+    screens: {
+      cancel: string;
+      saving: string;
+      searchPlaceholder: string;
+      allTypes: string;
+      noMatches: string;
+      listBlurb: string;
+      empty: string;
+      colType: string;
+      colUpdated: string;
+      backToList: string;
+      backToSource: string;
+      newTitle: string;
+      pickType: string;
+      csvHint: string;
+      crmHint: string;
+      steps: Record<"file" | "mapping" | "review", string>;
+      dropTitle: string;
+      dropHint: string;
+      changeFile: string;
+      reading: string;
+      /** "{rows}", "{columns}" */
+      fileFacts: string;
+      previewTitle: string;
+      mappingHint: string;
+      colColumn: string;
+      colExample: string;
+      colField: string;
+      notUsed: string;
+      customField: string;
+      customName: string;
+      identity: string;
+      identityHint: string;
+      /** "{field}" */
+      identityFixed: string;
+      /** "{columns}" */
+      missingColumns: string;
+      name: string;
+      nameHint: string;
+      updateExisting: string;
+      updateExistingHint: string;
+      delta: Record<"created" | "updated" | "unchanged" | "kept" | "missing" | "duplicate" | "missing_phone" | "invalid_phone" | "missing_identity", string>;
+      problems: Record<"duplicate" | "missing_phone" | "invalid_phone" | "missing_identity", string>;
+      skippedRows: string;
+      /** "{n}", "{problem}" */
+      skippedRow: string;
+      nothingToSave: string;
+      campaignNote: string;
+      next: string;
+      previous: string;
+      checking: string;
+      saveNew: string;
+      saveVersion: string;
+      upload: string;
+      /** "{name}" */
+      uploadTitle: string;
+      rename: string;
+      contactsInSource: string;
+      /** "{n}" */
+      mappedFields: string;
+      mappingTitle: string;
+      mappingChangeHint: string;
+      versionsTitle: string;
+      colVersion: string;
+      colFile: string;
+      colUploaded: string;
+      colRows: string;
+      colAdded: string;
+      colUpdatedCount: string;
+      colSkipped: string;
+      versionStatuses: Record<"applying" | "synced" | "active" | "superseded", string>;
+      campaignsTitle: string;
+      noCampaigns: string;
+      newCampaign: string;
+      applying: string;
+      resume: string;
+      errors: Record<"empty" | "too_large" | "too_many_rows" | "too_many_columns" | "unclosed_quote" | "no_rows" | "not_text" | "file_required" | "bad_mapping" | "missing_columns" | "identity_locked" | "no_usable_rows" | "not_found" | "busy" | "phone_required" | "name_required" | "duplicate_field" | "bad_custom_field" | "identity_not_mapped" | "sync_failed" | "failed", string>;
+      mapping: {
+        save: string;
+        saved: string;
+        locked: string;
+        lockedIdentity: string;
+        /** "{fields}" */
+        dropWarning: string;
+        columnLocked: string;
+        /** "{names}" */
+        fieldInUse: string;
+      };
+      /** Matching the fields of a connected CRM. */
+      crmMapping: {
+        intro: string;
+        load: string;
+        loading: string;
+        loadHint: string;
+        /** "{detail}" */
+        loadFailed: string;
+        search: string;
+        colColumn: string;
+        colSamples: string;
+        colFilled: string;
+        colType: string;
+        /** "{n}" "{total}" */
+        filledOf: string;
+        types: Record<"text" | "date" | "number" | "flag", string>;
+        /** "{n}" */
+        sensitive: string;
+        sensitiveHint: string;
+        hidden: string;
+        empty: string;
+        /** "{fields}" */
+        dropWarning: string;
+        saved: string;
+      };
+      clients: {
+        title: string;
+        all: string;
+        statuses: Record<"synced" | "new" | "updated" | "skipped" | "no_phone" | "invalid_phone" | "shared_phone" | "contacted" | "removed", string>;
+        /** "skipped" on a CSV source. */
+        unchanged: string;
+        /** "{n}" */
+        notStored: string;
+        search: string;
+        status: string;
+        version: string;
+        allVersions: string;
+        /** "{n}" */
+        versionN: string;
+        field: string;
+        value: string;
+        clear: string;
+        colVersion: string;
+        yes: string;
+        edit: string;
+        remove: string;
+        restore: string;
+        /** "{name}" */
+        editTitle: string;
+        editHint: string;
+        edited: string;
+        identityLocked: string;
+        /** "{name}" */
+        removeConfirm: string;
+        empty: string;
+        noMatches: string;
+        noName: string;
+        nameLabel: string;
+        phoneLabel: string;
+        save: string;
+        errors: Record<"not_found" | "busy" | "changed" | "name_required" | "phone_invalid" | "field_locked" | "failed", string>;
+      };
+      review: {
+        title: string;
+        hint: string;
+        conflictsTitle: string;
+        conflictsHint: string;
+        mine: string;
+        source: string;
+        allMine: string;
+        allSource: string;
+        emptyValue: string;
+        removedTitle: string;
+        removedHint: string;
+        /** "{n}", "{total}" */
+        more: string;
+        apply: string;
+      };
+    };
     statuses: Record<"idle" | "syncing" | "ok" | "error", string>;
-    stats: Record<"synced" | "created" | "updated" | "skipped" | "outOfScope" | "noPhone" | "invalidPhone" | "duplicatePhone" | "linkedLeads", string>;
+    stats: Record<"synced" | "created" | "updated" | "skipped" | "noPhone" | "invalidPhone" | "duplicatePhone", string>;
     confidence: Record<"high" | "medium_high" | "medium" | "low", string>;
     admin: {
       title: string;
@@ -1296,6 +1466,7 @@ export type UiCopy = {
         | "lost_lead"
         | "archived_client"
         | "missing_param"
+        | "removed_client"
         | "canceled",
         string
       >;
@@ -1329,15 +1500,92 @@ export type UiCopy = {
           { title: string; tip: string }
         >;
       };
+      /** Labels for campaign replies. The owner's own labels are stored on the campaign. */
+      outcomes: Record<"not_relevant" | "details_received" | "postponed" | "unclear", string>;
+      /** Starting text the model reads. The owner can edit it. */
+      outcomeDescriptions: Record<"not_relevant" | "details_received" | "postponed", string>;
       form: {
+        crumbNew: string;
+        crumbEdit: string;
+        introDraft: string;
+        introLive: string;
+        messageTitle: string;
+        messageHint: string;
+        namePlaceholder: string;
+        categories: Record<"MARKETING" | "UTILITY", string>;
+        variables: { none: string; one: string; /** "{n}" */ many: string };
+        templateView: string;
+        templateApproved: string;
+        templateFoot: string;
+        valueFor: string;
+        /** "{name}" */
+        previewMissing: string;
+        valuesTitle: string;
+        valuesHint: string;
+        /** "{n}" */
+        variableN: string;
+        sourceFields: string;
+        personFields: string;
+        otherValues: string;
+        /** "{label}" "{n}" "{total}" */
+        fieldOption: string;
+        /** "{n}" "{total}" */
+        peopleMissing: string;
+        onlyName: string;
+        matchFields: string;
+        fieldsNeedSource: string;
+        mappedGone: string;
+        valueMissing: string;
+        followChoices: { title: string; detail: string }[];
+        reminderNames: string[];
+        reminderMessage: string;
+        followNote: { none: string; /** "{wait}" */ task: string; /** "{wait}", with no reminder. */ taskOnly: string; stop: string };
+        repliesHint: string;
+        /** "{name}" "{n}" */
+        sourceOption: string;
+        /** "{when}" */
+        sourceUpdated: string;
+        sourceSyncs: string;
+        sourceFile: string;
+        /** "{n}" */
+        audienceUpTo: string;
+        expand: string;
+        windowInvalid: string;
+        windowNone: string;
+        previewEyebrow: string;
+        previewSearch: string;
+        previewSample: string;
+        previewNobody: string;
+        previewNoMatch: string;
+        previewFirst: string;
+        /** "{wait}" */
+        previewAfter: string;
+        previewTask: string;
+        ready: { title: string; name: string; template: string; source: string; values: string; window: string; recipients: string; reminders: string; note: string };
+        scheduleSend: string;
+        saveChanges: string;
         name: string;
         template: string;
         followUp: string;
         followUpHint: string;
-        /** "{hours}" */
-        followUpAfter: string;
+        reminderRemove: string;
+        reminderTemplateGone: string;
+        reminderAfterOpener: string;
+        reminderAfterPrevious: string;
+        followUpTask: string;
+        followUpTaskAfter: string;
+        followUpTaskAfterOpener: string;
+        replies: string;
+        agentReplies: string;
+        agentRepliesOff: string;
+        classify: string;
+        classifyHint: string;
+        outcomeLabel: string;
+        outcomeDescription: string;
+        /** "{stage}" */
+        outcomeStage: string;
+        outcomeAdd: string;
         sendGap: string;
-        followUpNone: string;
         noApproved: string;
         audience: string;
         audienceClients: string;
@@ -1346,17 +1594,14 @@ export type UiCopy = {
         leadsPicked: string;
         noClientSource: string;
         source: string;
+        /** Only on campaigns saved before a source had to be chosen. */
         sourceAll: string;
+        sourceChoose: string;
         sourceHint: string;
         paramSources: Record<"first_name" | "full_name" | "borrower_first_name" | "business_name" | "text" | "mapped", string>;
         paramValue: string;
         paramFallback: string;
-        tags: string;
-        previewPerson: string;
         previewTitle: string;
-        previewEmpty: string;
-        previewPick: string;
-        previewMissing: string;
         advanced: string;
         schedule: string;
         scheduleHint: string;
@@ -1404,6 +1649,7 @@ export type UiCopy = {
       /** Owner responsibility declaration. Versioned in DECLARATION_VERSION; change both together. */
       declaration: string;
       actions: {
+        cancelSure: string;
         pause: string;
         resume: string;
         cancel: string;
@@ -1412,6 +1658,30 @@ export type UiCopy = {
         running: string;
       };
       detail: {
+        crumb: string;
+        /** "{when}" */
+        updated: string;
+        path: { title: string; hint: string; who: string; first: string; noAnswer: string };
+        /** "{n}" */
+        people: string;
+        /** "{wait}" */
+        after: string;
+        /** "{n}" */
+        answered: string;
+        recentHint: string;
+        search: string;
+        searchPlaceholder: string;
+        all: string;
+        /** "{n}" "{total}" */
+        showing: string;
+        showMore: string;
+        messageSent: string;
+        /** "{name}" */
+        sampleFor: string;
+        agentOn: string;
+        agentOff: string;
+        /** "{labels}" */
+        sortedInto: string;
         metrics: string;
         recent: string;
         noSends: string;
@@ -1422,9 +1692,22 @@ export type UiCopy = {
         source: string;
         /** "{sent}" "{total}" */
         sentOf: string;
-        filterName: string;
         filterStatus: string;
-        filterAll: string;
+        progress: Record<"reminder_1" | "reminder_2" | "answered", string>;
+        /** "{n}" */
+        afterReminder: string;
+        answers: string;
+        unclassified: string;
+        changeLabel: string;
+        classifyOne: string;
+        classifyAgain: string;
+        classifying: string;
+        classifyDone: string;
+        classifyQueued: string;
+        manual: string;
+        manualNewer: string;
+        /** "{text}" "{when}" */
+        suggestedStep: string;
         cols: { n: string; name: string; phone: string; status: string; when: string };
         noMatches: string;
         /** Short button next to not_allowlisted skips. */
@@ -1447,6 +1730,7 @@ export type UiCopy = {
         | "template_not_found"
         | "template_not_approved"
         | "params_mismatch"
+        | "unknown_field"
         | "not_found"
         | "not_draft"
         | "declaration_required"

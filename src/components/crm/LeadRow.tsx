@@ -2,7 +2,7 @@
 
 import { memo, type MouseEvent } from "react";
 import type { LeadRowDTO } from "@/lib/crm/view";
-import { isActiveStage } from "@/lib/crm/types";
+import { canGoCold } from "@/lib/crm/types";
 import { fillUi, type UiCopy } from "@/lib/ui";
 import { absTime, initials, relTime, untilTime, type Clock } from "./format";
 import { Icon, type IconName } from "./Icon";
@@ -58,7 +58,7 @@ function FollowUp({ r, ui, lang, clock }: { r: LeadRowDTO; ui: UiCopy; lang: Lan
 
 function LastContact({ r, ui, lang, clock }: { r: LeadRowDTO; ui: UiCopy; lang: Lang; clock: Clock }) {
   let win = null;
-  if (r.channel === "whatsapp" && isActiveStage(r.stage)) {
+  if (r.channel === "whatsapp" && canGoCold(r.stage)) {
     if (r.windowClosed) win = <span className="crm-win">{ui.crm.windowClosed}</span>;
     else if (r.windowHoursLeft != null && r.windowHoursLeft <= 3)
       win = (
@@ -148,6 +148,12 @@ export const LeadRow = memo(function LeadRow({ row: r, kb, checked, leaving, ui,
         </button>
       </span>
       <span className="crm-stand" role="gridcell" title={r.nextStepText || r.stand}>
+        {r.replyLabel ? (
+          <span className="crm-reply-chip" title={fillUi(ui.crm.campaignReply, { campaign: r.replyCampaign ?? "" })}>
+            <bdi>{r.replyLabel}</bdi>
+            <bdi className="crm-reply-from">{r.replyCampaign}</bdi>
+          </span>
+        ) : null}
         {r.nextStepText ? (
           <span className="crm-stand-next">
             <Icon name="calPlus" small />

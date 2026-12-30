@@ -8,6 +8,7 @@ describe("countsFromStageGroups", () => {
       [
         { pipelineStage: "new", count: 2 },
         { pipelineStage: "talking", count: 3 },
+        { pipelineStage: "postponed", count: 2 },
         { pipelineStage: "won", count: 1 },
         { pipelineStage: "lost", count: 4 },
       ],
@@ -19,10 +20,11 @@ describe("countsFromStageGroups", () => {
     );
     expect(counts.needs).toBe(5);
     expect(counts.cold).toBe(6);
-    expect(counts.active).toBe(5);
+    expect(counts.active).toBe(7);
     expect(counts.won).toBe(1);
     expect(counts.closed).toBe(4);
-    expect(counts.all).toBe(10);
+    expect(counts.all).toBe(12);
+    expect(counts.byStage.postponed).toBe(2);
     expect(counts.byStage.new).toBe(2);
     expect(counts.byStage.talking).toBe(3);
     expect(counts.byStage.qualified).toBe(0);

@@ -19,12 +19,25 @@ export const keepRuleSchema = z.object({
   fields: z.array(skipRuleSchema).default([]),
 });
 
+/** One field of a CRM's response and what it fills. See crm-columns.ts. */
+export const crmColumnSchema = z.object({
+  /** Field name in the response. */
+  column: z.string().min(1).max(100),
+  key: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/),
+  /** The owner's name for it. "" = the field's usual label. */
+  label: z.string().trim().max(80).default(""),
+  type: z.enum(["text", "date", "number", "flag"]).default("text"),
+});
+export type CrmColumn = z.infer<typeof crmColumnSchema>;
+
 export const baseConfigSchema = z.object({
   defaultCountryCode: z.string().regex(/^\d{1,4}$/).default("972"),
   skip: z.array(skipRuleSchema).default([]),
   keep: keepRuleSchema.default({}),
   storeRaw: z.boolean().default(true),
   freezeAfterFirstSync: z.boolean().default(false),
+  /** Fields the owner matched on the source page. Missing until the first save. */
+  columns: z.array(crmColumnSchema).max(100).optional(),
 });
 
 export const startedAtStepSchema: z.ZodType<StartedAtStep, z.ZodTypeDef, unknown> = z.object({

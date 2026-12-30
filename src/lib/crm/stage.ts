@@ -11,6 +11,7 @@ const DEFAULT_SIGNAL: StageSignal = { stage: "new", reason: "first_message" };
 /**
  * Highest-ranked open-pipeline signal wins (first one on ties). An automatic
  * `not_relevant` applies only while nothing above `talking` is signalled.
+ * An automatic `postponed` applies until a request is pending or approved.
  * `lost` is never derived automatically.
  */
 export function pickAutoStage(signals: StageSignal[]): StageSignal {
@@ -19,6 +20,8 @@ export function pickAutoStage(signals: StageSignal[]): StageSignal {
     if (isClosedStage(s.stage)) continue;
     if (stageRank(s.stage) > stageRank(best.stage)) best = s;
   }
+  const postponed = signals.find((s) => s.stage === "postponed");
+  if (postponed && stageRank(best.stage) < stageRank("pending")) return postponed;
   const notRelevant = signals.find((s) => s.stage === "not_relevant");
   if (notRelevant && stageRank(best.stage) <= stageRank("talking")) return notRelevant;
   return best;

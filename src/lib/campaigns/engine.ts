@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeClientPhone } from "@/lib/client-sources/phone";
+import { messageReader } from "@/lib/client-sources/message-fields";
 import { getConnector } from "@/lib/client-sources/registry";
 import { isProductionRuntime } from "@/lib/dev-auth-bypass";
 import { leadDisplayName } from "@/lib/leads";
@@ -19,6 +20,7 @@ import {
   campaignSendWindow,
   DUE_CAMPAIGNS_PER_TICK,
   earliestSilenceAt,
+  escalateStepOf,
   FREQUENCY_CAP_DAYS,
   includeInCampaignTick,
   inSendWindow,
@@ -28,8 +30,8 @@ import {
   paramSchema,
   resolveParams,
   sendBudget,
+  sendSteps,
   STUCK_SENDING_MS,
-  dueFollowUp,
   parseFollowUps,
   skipReasonFor,
   startOfZonedDay,
@@ -60,7 +62,7 @@ export type Recipient = {
   contactId: string | null;
   leadId: string | null;
   archived: boolean;
-  /** CRM mapped payload, when this recipient is a contact. Leads have none. */
+  /** Values a message can use, when this recipient is a contact. Leads have none. */
   mapped?: unknown;
 };
 
@@ -107,6 +109,20 @@ async function alreadyOnCampaign(tenantId: string, campaignId?: string): Promise
   };
 }
 
+/** Recipient fields for these contacts, in the order given. */
+async function contactDetails(tenantId: string, ids: string[]) {
+  const load = (batch: string[]) =>
+    prisma.contact.findMany({
+      where: { tenantId, id: { in: batch } },
+      select: { id: true, phone: true, phoneStatus: true, name: true, leadId: true, sourceId: true, mapped: true, source: { select: { kind: true } } },
+    });
+  const byId = new Map<string, Awaited<ReturnType<typeof load>>[number]>();
+  for (let i = 0; i < ids.length; i += 5_000) {
+    for (const c of await load(ids.slice(i, i + 5_000))) byId.set(c.id, c);
+  }
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
 /** Audience → one recipient per phone. Recipients with no usable phone are kept (keyed by id) so they are counted. */
 export async function resolveAudience(
   tenantId: string,
@@ -124,26 +140,28 @@ export async function resolveAudience(
       startedAt: { not: null, ...(range.gte ? { gte: range.gte } : {}), ...(range.lte ? { lte: range.lte } : {}) },
       ...(audience.confidence.length ? { startedAtConfidence: { in: audience.confidence } } : {}),
     };
-    const exclude = [
-      ...(taken.contactIds.length ? [{ id: { notIn: taken.contactIds } }] : []),
-      ...(taken.phones.length ? [{ phone: { notIn: taken.phones } }] : []),
-    ];
     const source = audience.sourceId && audience.sourceId !== "all" ? { sourceId: audience.sourceId } : {};
-    // A stored client that now matches a skip rule (e.g. archived) is never an audience member.
+    // A stored client that now matches a skip rule (e.g. archived) is never an audience member,
+    // and neither is one the owner removed from the source.
     const where =
       audience.includeNoStartedAt && !hasRange
-        ? { tenantId, skipped: false, ...source, OR: [dated, { startedAt: null }], ...(exclude.length ? { AND: exclude } : {}) }
-        : { tenantId, skipped: false, ...source, ...dated, ...(exclude.length ? { AND: exclude } : {}) };
-    const found = await prisma.contact.findMany({
+        ? { tenantId, skipped: false, removedAt: null, ...source, OR: [dated, { startedAt: null }] }
+        : { tenantId, skipped: false, removedAt: null, ...source, ...dated };
+    // People already on the campaign are removed here, not in the query: a large campaign
+    // would pass more ids than one Postgres statement accepts.
+    const takenIds = new Set(taken.contactIds);
+    const takenPhones = new Set(taken.phones);
+    const matching = await prisma.contact.findMany({
       where,
-      select: { id: true, phone: true, phoneStatus: true, name: true, leadId: true, mapped: true, source: { select: { kind: true } } },
+      select: { id: true, phone: true },
       // Dated records first, so the one-per-phone merge keeps the client with a deal date.
       orderBy: { startedAt: { sort: "desc", nulls: "last" } },
-      take: AUDIENCE_CAP + 1,
     });
-    // A full page means at least one more client matched. Confirm refuses. A later refresh keeps the first page.
-    if (found.length > AUDIENCE_CAP && overflow === "refuse") return "audience_too_large";
-    const contacts = found.slice(0, AUDIENCE_CAP);
+    const fresh = matching.filter((c) => !takenIds.has(c.id) && !takenPhones.has(c.phone));
+    // Over the cap, confirm refuses. A later refresh keeps the first page.
+    if (fresh.length > AUDIENCE_CAP && overflow === "refuse") return "audience_too_large";
+    const contacts = await contactDetails(tenantId, fresh.slice(0, AUDIENCE_CAP).map((c) => c.id));
+    const read = await messageReader(tenantId);
     for (const c of contacts) {
       const field = getConnector(c.source.kind)?.archivedField;
       const mapped = (c.mapped ?? {}) as Record<string, unknown>;
@@ -154,7 +172,7 @@ export async function resolveAudience(
         contactId: c.id,
         leadId: c.leadId,
         archived: field ? isArchivedValue(mapped[field]) : false,
-        mapped,
+        mapped: read(c.sourceId, mapped),
       });
     }
   } else {
@@ -336,11 +354,14 @@ async function paramWhoBySend(
   const contactIds = [...new Set(rows.flatMap((r) => (r.contactId ? [r.contactId] : [])))];
   const leadIds = [...new Set(rows.flatMap((r) => (r.leadId ? [r.leadId] : [])))];
   if (contactIds.length) {
-    const contacts = await prisma.contact.findMany({
-      where: { tenantId, id: { in: contactIds } },
-      select: { id: true, name: true, mapped: true },
-    });
-    for (const c of contacts) out.set(`c:${c.id}`, { name: c.name, mapped: c.mapped });
+    const [contacts, read] = await Promise.all([
+      prisma.contact.findMany({
+        where: { tenantId, id: { in: contactIds } },
+        select: { id: true, name: true, sourceId: true, mapped: true },
+      }),
+      messageReader(tenantId),
+    ]);
+    for (const c of contacts) out.set(`c:${c.id}`, { name: c.name, mapped: read(c.sourceId, c.mapped) });
   }
   if (leadIds.length) {
     const leads = await prisma.lead.findMany({
@@ -485,15 +506,15 @@ export async function fillAudienceMessage(
 ): Promise<{ text: string } | { error: "bad_audience" | "audience_too_large" | "not_found" | "missing_param" }> {
   const textOf = campaign.template.text || campaign.template.body || "";
   const specs = parseParamSpecs(paramsOverride !== undefined ? paramsOverride : campaign.params);
-  const biz = await businessName(campaign.tenantId);
+  const [biz, read] = await Promise.all([businessName(campaign.tenantId), messageReader(campaign.tenantId)]);
 
   if (who.contactId) {
     const contact = await prisma.contact.findFirst({
       where: { id: who.contactId, tenantId: campaign.tenantId },
-      select: { name: true, mapped: true },
+      select: { name: true, sourceId: true, mapped: true },
     });
     if (contact) {
-      const values = resolveParams(specs, paramWho({ name: contact.name, mapped: contact.mapped }, biz));
+      const values = resolveParams(specs, paramWho({ name: contact.name, mapped: read(contact.sourceId, contact.mapped) }, biz));
       if (!values) return { error: "missing_param" };
       return { text: previewText(textOf, values) };
     }
@@ -524,9 +545,9 @@ export async function fillAudienceMessage(
   if (send?.contactId) {
     const contact = await prisma.contact.findFirst({
       where: { id: send.contactId, tenantId: campaign.tenantId },
-      select: { name: true, mapped: true },
+      select: { name: true, sourceId: true, mapped: true },
     });
-    const values = resolveParams(specs, paramWho({ name: contact?.name || send.name, mapped: contact?.mapped }, biz));
+    const values = resolveParams(specs, paramWho({ name: contact?.name || send.name, mapped: contact ? read(contact.sourceId, contact.mapped) : undefined }, biz));
     if (!values) return { error: "missing_param" };
     return { text: previewText(textOf, values) };
   }
@@ -626,54 +647,63 @@ type ClockRow = {
   escalatedAt: Date | null;
   reminderClaimedAt: Date | null;
   reminderSentAt: Date | null;
+  remindersSent: number;
 };
 
 /** How many due reminders, escalations, or unknown tasks one run handles. The next tick continues with the rest. */
 const FOLLOW_UP_BATCH = 200;
 
-function sendStepOf(steps: FollowUpStep[]): FollowUpStep | undefined {
-  return steps.find((step) => step.onSilence === "send" && step.templateId);
-}
-
-function escalateStepOf(steps: FollowUpStep[]): FollowUpStep | undefined {
-  return steps.find((step) => step.onSilence === "escalate");
-}
-
-/** People whose reminder is due now. Someone still inside the delay is not in this query. */
-function dueReminderWhere(campaignId: string, tenantId: string, steps: FollowUpStep[], now: Date): Record<string, unknown> | null {
-  const step = sendStepOf(steps);
-  if (!step) return null;
+/** People still silent after the opener and `reminders` reminders, with the next step not started. */
+function silentWhere(campaignId: string, tenantId: string, steps: FollowUpStep[], reminders: number): Record<string, unknown> {
+  // The last stage also holds people who got more reminders than the campaign has now.
+  const last = reminders >= sendSteps(steps).length;
   return {
     campaignId,
     tenantId,
     status: "sent",
     startedAt: null,
     escalatedAt: null,
-    reminderSentAt: null,
     reminderClaimedAt: null,
-    sentAt: { lte: new Date(now.getTime() - step.delayMs) },
+    remindersSent: last ? { gte: reminders } : reminders,
   };
+}
+
+/** Silence is counted from the last message: the latest reminder, or the opener when none went out. */
+function silentSince(cutoff: Date): Record<string, unknown> {
+  return {
+    OR: [
+      { reminderSentAt: { lte: cutoff } },
+      { reminderSentAt: null, sentAt: { lte: cutoff } },
+    ],
+  };
+}
+
+/** People whose reminder number `index` (0 is the first) is due now. */
+function dueReminderWhere(campaignId: string, tenantId: string, steps: FollowUpStep[], index: number, now: Date): Record<string, unknown> {
+  return { ...silentWhere(campaignId, tenantId, steps, index), ...silentSince(new Date(now.getTime() - sendSteps(steps)[index].delayMs)) };
 }
 
 /** People whose silence has reached the escalate step. */
 function dueEscalateWhere(campaignId: string, tenantId: string, steps: FollowUpStep[], now: Date): Record<string, unknown> | null {
   const escalate = escalateStepOf(steps);
   if (!escalate) return null;
-  const cutoff = new Date(now.getTime() - escalate.delayMs);
-  const base = { campaignId, tenantId, status: "sent", startedAt: null, escalatedAt: null };
-  if (sendStepOf(steps)) return { ...base, reminderSentAt: { lte: cutoff } };
-  return { ...base, reminderSentAt: null, sentAt: { lte: cutoff } };
+  return { ...silentWhere(campaignId, tenantId, steps, sendSteps(steps).length), ...silentSince(new Date(now.getTime() - escalate.delayMs)) };
 }
 
 /** A claim with no result is unknown. One advisor task, and it is not queued again. */
 async function settleUnknownClaims(tenantId: string, campaignId: string, now: Date): Promise<void> {
   const stale = new Date(now.getTime() - STUCK_SENDING_MS);
+  // A reminder recorded by the previous release has no count and an open claim. It was the first one.
+  await prisma.campaignSend.updateMany({
+    where: { tenantId, campaignId, remindersSent: 0, reminderSentAt: { not: null } },
+    data: { remindersSent: 1, reminderClaimedAt: null },
+  });
   await prisma.campaignSend.updateMany({
     where: { tenantId, campaignId, status: "sending", startedAt: null, updatedAt: { lt: stale } },
     data: { status: "unknown" },
   });
   await prisma.campaignSend.updateMany({
-    where: { tenantId, campaignId, status: "sent", startedAt: null, reminderSentAt: null, reminderClaimedAt: { lt: stale } },
+    where: { tenantId, campaignId, status: "sent", startedAt: null, reminderClaimedAt: { lt: stale } },
     data: { status: "unknown" },
   });
   const unknown = await prisma.campaignSend.findMany({
@@ -687,7 +717,7 @@ async function settleUnknownClaims(tenantId: string, campaignId: string, now: Da
   }
 }
 
-/** 48 hours after the reminder (or after the opener, when that is the escalate step) with no reply. */
+/** Still no reply after the last message and the escalate step's delay. */
 async function escalateDue(tenantId: string, campaignId: string, rawSteps: unknown, now: Date): Promise<void> {
   const where = dueEscalateWhere(campaignId, tenantId, parseFollowUps(rawSteps), now);
   if (!where) return;
@@ -706,17 +736,16 @@ async function escalateDue(tenantId: string, campaignId: string, rawSteps: unkno
   }
 }
 
-async function remindersDue(campaignId: string, tenantId: string, steps: FollowUpStep[], now: Date): Promise<boolean> {
-  const where = dueReminderWhere(campaignId, tenantId, steps, now);
-  if (!where) return false;
-  const row = await prisma.campaignSend.findFirst({ where, select: { id: true } });
-  return Boolean(row);
+async function countDueReminders(campaignId: string, tenantId: string, steps: FollowUpStep[], now: Date): Promise<number> {
+  let due = 0;
+  for (const index of sendSteps(steps).keys()) {
+    due += await prisma.campaignSend.count({ where: dueReminderWhere(campaignId, tenantId, steps, index, now) });
+  }
+  return due;
 }
 
-async function countDueReminders(campaignId: string, tenantId: string, steps: FollowUpStep[], now: Date): Promise<number> {
-  const where = dueReminderWhere(campaignId, tenantId, steps, now);
-  if (!where) return 0;
-  return prisma.campaignSend.count({ where });
+async function remindersDue(campaignId: string, tenantId: string, steps: FollowUpStep[], now: Date): Promise<boolean> {
+  return (await countDueReminders(campaignId, tenantId, steps, now)) > 0;
 }
 
 /** A real send whose opener is not on the conversation yet. A dry-run is not one of these. */
@@ -744,9 +773,18 @@ async function unknownNeedsTask(campaignId: string, tenantId: string): Promise<b
   return Boolean(row);
 }
 
-async function followUpsWaiting(campaignId: string, tenantId: string): Promise<boolean> {
+/** Someone silent still has a step ahead. With no advisor task, the last reminder ends the sequence. */
+async function followUpsWaiting(campaignId: string, tenantId: string, steps: FollowUpStep[]): Promise<boolean> {
+  if (!steps.length) return false;
   const waiting = await prisma.campaignSend.findFirst({
-    where: { campaignId, tenantId, status: "sent", startedAt: null, escalatedAt: null },
+    where: {
+      campaignId,
+      tenantId,
+      status: "sent",
+      startedAt: null,
+      escalatedAt: null,
+      ...(escalateStepOf(steps) ? {} : { remindersSent: { lt: sendSteps(steps).length } }),
+    },
     select: { id: true },
   });
   return Boolean(waiting);
@@ -754,7 +792,7 @@ async function followUpsWaiting(campaignId: string, tenantId: string): Promise<b
 
 const TASK_SUMMARY = {
   campaign_send_unknown: "לא ברור אם הודעת הקמפיין נשלחה. לא נשלח שוב אוטומטית. כדאי לבדוק וליצור קשר.",
-  campaign_no_start: "קיבל הודעה ותזכורת ועוד לא ענה. כדאי ליצור קשר.",
+  campaign_no_start: "קיבל את הודעות הקמפיין ועוד לא ענה. כדאי ליצור קשר.",
 } as const;
 
 async function openCampaignTask(tenantId: string, row: ClockRow, reason: keyof typeof TASK_SUMMARY): Promise<void> {
@@ -779,13 +817,15 @@ async function openCampaignTask(tenantId: string, row: ClockRow, reason: keyof t
 }
 
 /**
- * The opener lives in the lead's open conversation, so a later reply does not get a second greeting.
- * The message row is written only when `text` is the template Zernio already accepted.
+ * Campaign messages live in the lead's open conversation, so a later reply does not get a second greeting.
+ * The message row is written only when `text` is a template Zernio already accepted, with its variables filled in.
  */
 export async function ensureCampaignThread(
   tenantId: string,
-  row: { id: string; phone: string; name: string; leadId: string | null; contactId?: string | null },
+  row: { id: string; phone: string; name: string; leadId: string | null; contactId?: string | null; sentAt?: Date | null },
   text: string,
+  /** 1 or 2 for a reminder. Omitted for the opener. */
+  reminder?: number,
 ): Promise<{ leadId: string; conversationId: string } | null> {
   const channel = await prisma.channelConnection.findFirst({
     where: { tenantId, provider: "whatsapp", enabled: true },
@@ -833,14 +873,22 @@ export async function ensureCampaignThread(
     });
   }
   if (text.trim()) {
-    const providerMessageId = `campaign-${row.id}`;
+    const providerMessageId = reminder ? `campaign-${row.id}-r${reminder}` : `campaign-${row.id}`;
     const existing = await prisma.message.findFirst({ where: { tenantId, providerMessageId }, select: { id: true } });
     if (!existing) {
       await prisma.message.create({
-        data: { tenantId, conversationId: conversation.id, role: "agent", text, providerMessageId },
+        data: {
+          tenantId,
+          conversationId: conversation.id,
+          role: "agent",
+          text,
+          providerMessageId,
+          // The opener may be recorded after the person already answered. It still comes first.
+          ...(!reminder && row.sentAt ? { createdAt: row.sentAt } : {}),
+        },
       });
     }
-    await prisma.campaignSend.updateMany({ where: { id: row.id, tenantId }, data: { threadRecordedAt: new Date() } });
+    if (!reminder) await prisma.campaignSend.updateMany({ where: { id: row.id, tenantId }, data: { threadRecordedAt: new Date() } });
   }
   if (row.leadId !== lead.id) {
     await prisma.campaignSend.updateMany({ where: { id: row.id, tenantId }, data: { leadId: lead.id } });
@@ -849,6 +897,11 @@ export async function ensureCampaignThread(
     await prisma.contact.updateMany({ where: { id: row.contactId, tenantId, leadId: null }, data: { leadId: lead.id } });
   }
   return { leadId: lead.id, conversationId: conversation.id };
+}
+
+/** The variable values a send stored on its row. */
+export function sentParams(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
 }
 
 /** A later run copies the opener onto the conversation when the write failed after Zernio accepted it. */
@@ -861,7 +914,7 @@ async function attachMissingThreads(tenantId: string, campaignId: string, text: 
   })) as ClockRow[];
   for (const row of rows) {
     try {
-      await ensureCampaignThread(tenantId, row, text);
+      await ensureCampaignThread(tenantId, row, previewText(text, sentParams(row.params)));
     } catch (err) {
       console.error("[campaigns] thread", err instanceof Error ? err.message : err);
     }
@@ -942,9 +995,9 @@ export async function prepareCampaignRun(tenantId: string, campaignId: string, n
   });
   const queued = await prisma.campaignSend.count({ where: { campaignId, status: "queued" } });
   const steps = parseFollowUps(campaign.followUps);
-  const dueReminders = steps.length > 0 && (await remindersDue(campaignId, tenantId, steps, now));
+  const dueReminders = await remindersDue(campaignId, tenantId, steps, now);
   if (queued === 0 && !dueReminders) {
-    if (steps.length > 0 && (await followUpsWaiting(campaignId, tenantId))) {
+    if (await followUpsWaiting(campaignId, tenantId, steps)) {
       const waiting = await markRunnable(tenantId, campaignId, { status: "scheduled", waitReason: "waiting_follow_up" });
       return waiting ? { go: false, reason: "waiting_follow_up" } : { go: false, reason: "not_runnable" };
     }
@@ -1228,71 +1281,126 @@ export async function sendCampaignChunk(
   return finish();
 }
 
-/** One reminder per person, after the opener, inside the same budget. A suppression that landed since the opener stops it. */
+/** When the person last wrote after the opener. Catches a reply whose own bookkeeping failed. */
+async function replySinceOpener(tenantId: string, row: ClockRow): Promise<Date | null> {
+  if (!row.sentAt) return null;
+  const leads = await prisma.lead.findMany({
+    where: { tenantId, OR: [{ externalUserId: { in: [row.phone, `+${row.phone}`] } }, ...(row.leadId ? [{ id: row.leadId }] : [])] },
+    select: { id: true },
+  });
+  if (!leads.length) return null;
+  const conversations = await prisma.conversation.findMany({
+    where: { tenantId, leadId: { in: leads.map((l) => l.id) } },
+    select: { id: true },
+  });
+  const reply = await prisma.message.findFirst({
+    where: { tenantId, conversationId: { in: conversations.map((c) => c.id) }, role: "lead", createdAt: { gt: row.sentAt } },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  return reply?.createdAt ?? null;
+}
+
+type ReminderCampaign = { id: string; followUps: unknown; params: unknown; tenant: { name: string } };
+
+/** Reminders that are due, inside the same budget as the openers. Each one uses its own template and variables. */
 async function sendDueReminders(
   tenantId: string,
-  campaign: { id: string; followUps: unknown; params: unknown; template: { accountId: string }; tenant: { name: string } },
+  campaign: ReminderCampaign,
   limit: number,
   now: Date,
   dryRun: boolean,
   result: ChunkResult,
 ): Promise<void> {
   const steps = parseFollowUps(campaign.followUps);
-  const step = sendStepOf(steps);
-  const where = dueReminderWhere(campaign.id, tenantId, steps, now);
-  if (!step?.templateId || !where || limit <= 0) return;
-  const template = await prisma.whatsAppTemplate.findFirst({ where: { id: step.templateId, tenantId } });
-  if (!template || !isSendable(template.status)) return;
-  const rows = (await prisma.campaignSend.findMany({
-    where,
-    orderBy: { sentAt: "asc" },
-    take: limit,
-  })) as ClockRow[];
-  const specs = parseParamSpecs(campaign.params);
-  const whoByKey = await paramWhoBySend(tenantId, rows);
-  const biz = campaign.tenant.name;
-  let used = 0;
-  for (const row of rows) {
-    if (used >= limit) break;
-    if (dueFollowUp(row, steps, now) !== "reminder") continue;
-    const suppressed = await prisma.suppression.findFirst({ where: { tenantId, phone: row.phone }, select: { id: true } });
-    if (suppressed) {
-      await prisma.campaignSend.updateMany({ where: { id: row.id, tenantId, startedAt: null }, data: { startedAt: now } });
-      continue;
-    }
-    const params = liveParamsForRow(row, specs, biz, whoByKey);
-    if (!params) continue;
-    const claimed = await prisma.campaignSend.updateMany({
-      where: { id: row.id, tenantId, status: "sent", reminderClaimedAt: null, reminderSentAt: null, startedAt: null },
-      data: { reminderClaimedAt: now },
-    });
-    if (claimed.count === 0) continue;
-    used += 1;
-    result.attempted += 1;
-    result.rows += 1;
-    try {
-      const res = dryRun
-        ? { conversationId: "dry-run" }
-        : await sendWhatsAppTemplate({
-            accountId: template.accountId,
-            phone: row.phone,
-            template: { name: template.name, language: template.language },
-            params,
-          });
-      await prisma.campaignSend.updateMany({
-        where: { id: row.id, tenantId },
-        data: { reminderSentAt: new Date(), providerConversationId: res.conversationId, params },
-      });
-      result.sent += 1;
-    } catch (err) {
-      const { packWaSendErrorFromUnknown } = await import("./whatsapp-send-errors");
-      await prisma.campaignSend.updateMany({
-        where: { id: row.id, tenantId },
-        data: { status: "unknown", error: packWaSendErrorFromUnknown(err) },
-      });
-      result.failed += 1;
+  let left = limit;
+  for (const [index, step] of sendSteps(steps).entries()) {
+    if (left <= 0) return;
+    const template = await prisma.whatsAppTemplate.findFirst({ where: { id: step.templateId!, tenantId } });
+    if (!template || !isSendable(template.status)) continue;
+    const rows = (await prisma.campaignSend.findMany({
+      where: dueReminderWhere(campaign.id, tenantId, steps, index, now),
+      orderBy: { sentAt: "asc" },
+      take: left,
+    })) as ClockRow[];
+    const specs = step.params ?? parseParamSpecs(campaign.params);
+    const whoByKey = await paramWhoBySend(tenantId, rows);
+    for (const row of rows) {
+      const params = liveParamsForRow(row, specs, campaign.tenant.name, whoByKey);
+      if (await sendReminder(tenantId, { row, reminder: index + 1, template, params, steps, now, dryRun }, result)) left -= 1;
     }
   }
+}
+
+/** One reminder to one person. True when a send was attempted. */
+async function sendReminder(
+  tenantId: string,
+  opts: {
+    row: ClockRow;
+    reminder: number;
+    template: { accountId: string; name: string; language: string; text: string };
+    params: string[] | null;
+    steps: FollowUpStep[];
+    now: Date;
+    dryRun: boolean;
+  },
+  result: ChunkResult,
+): Promise<boolean> {
+  const { row, reminder, template, params, steps, now, dryRun } = opts;
+  const own = { id: row.id, tenantId };
+  const claimed = await prisma.campaignSend.updateMany({
+    where: { ...own, status: "sent", startedAt: null, escalatedAt: null, reminderClaimedAt: null, remindersSent: reminder - 1 },
+    data: { reminderClaimedAt: now },
+  });
+  if (claimed.count === 0) return false;
+
+  // Checked after the claim, as close to the send as possible.
+  const suppressed = await prisma.suppression.findFirst({ where: { tenantId, phone: row.phone }, select: { id: true } });
+  const repliedAt = await replySinceOpener(tenantId, row);
+  if (suppressed || repliedAt) {
+    await prisma.campaignSend.updateMany({
+      where: own,
+      data: { startedAt: now, reminderClaimedAt: null, ...(repliedAt ? { repliedAt, lastReplyAt: repliedAt } : {}) },
+    });
+    return false;
+  }
+  if (!params) {
+    // Nothing to put in a variable. The sequence ends here, with the advisor task when the campaign has one.
+    await prisma.campaignSend.updateMany({ where: own, data: { escalatedAt: now, reminderClaimedAt: null, error: "reminder_missing_param" } });
+    if (escalateStepOf(steps)) await openCampaignTask(tenantId, row, "campaign_no_start");
+    return false;
+  }
+
+  result.attempted += 1;
+  result.rows += 1;
+  try {
+    const res = dryRun
+      ? { conversationId: "dry-run" }
+      : await sendWhatsAppTemplate({
+          accountId: template.accountId,
+          phone: row.phone,
+          template: { name: template.name, language: template.language },
+          params,
+        });
+    await prisma.campaignSend.updateMany({
+      where: own,
+      data: { reminderSentAt: new Date(), remindersSent: reminder, reminderClaimedAt: null, providerConversationId: res.conversationId },
+    });
+    result.sent += 1;
+  } catch (err) {
+    const { packWaSendErrorFromUnknown } = await import("./whatsapp-send-errors");
+    await prisma.campaignSend.updateMany({ where: own, data: { status: "unknown", error: packWaSendErrorFromUnknown(err) } });
+    result.failed += 1;
+    return true;
+  }
+  if (!dryRun) {
+    try {
+      await ensureCampaignThread(tenantId, row, previewText(template.text ?? "", params), reminder);
+    } catch (err) {
+      console.error("[campaigns] reminder thread", err instanceof Error ? err.message : err);
+    }
+  }
+  return true;
 }
 
 /** After a run: waiting_for_clients when the source still feeds; done when the audience is frozen; paused when the batch is used up. */
@@ -1305,7 +1413,7 @@ export async function finishCampaignRun(tenantId: string, campaignId: string): P
   ]);
   if (queued === 0) {
     if (
-      (parseFollowUps(campaign.followUps).length > 0 && (await followUpsWaiting(campaignId, tenantId))) ||
+      (await followUpsWaiting(campaignId, tenantId, parseFollowUps(campaign.followUps))) ||
       (await unknownNeedsTask(campaignId, tenantId)) ||
       (await threadsMissing(campaignId, tenantId))
     ) {
@@ -1356,6 +1464,23 @@ export async function reopenDoneFollowingCampaigns(tenantId: string): Promise<nu
   return res.count;
 }
 
+/**
+ * Campaigns to run because this source has new people. That includes a campaign waiting
+ * on a reminder: without this, new people would get the opener only when it is due.
+ */
+export async function campaignsForNewClients(tenantId: string, sourceId: string): Promise<{ id: string }[]> {
+  await reopenDoneFollowingCampaigns(tenantId);
+  const rows = await prisma.campaign.findMany({
+    where: { tenantId, status: "scheduled", waitReason: { in: ["waiting_for_clients", "waiting_follow_up"] } },
+    select: { id: true, audience: true },
+  });
+  return rows.flatMap((r) => {
+    const audience = parseAudience(r.audience);
+    const follows = audience?.kind === "clients" && (audience.sourceId === "all" || audience.sourceId === sourceId);
+    return follows ? [{ id: r.id }] : [];
+  });
+}
+
 /** Campaigns a wake would run now. A quiet-hours or follow-up wait stays off until that wait is over. */
 export async function dueCampaigns(now = new Date()): Promise<{ id: string; tenantId: string }[]> {
   const rows = await prisma.campaign.findMany({
@@ -1376,8 +1501,8 @@ export async function dueCampaigns(now = new Date()): Promise<{ id: string; tena
     if (row.waitReason === "waiting_follow_up") {
       const steps = parseFollowUps(row.followUps);
       followUp = {
-        stillWaiting: await followUpsWaiting(row.id, row.tenantId),
-        reminderDue: steps.length > 0 && (await remindersDue(row.id, row.tenantId, steps, now)),
+        stillWaiting: await followUpsWaiting(row.id, row.tenantId, steps),
+        reminderDue: await remindersDue(row.id, row.tenantId, steps, now),
       };
     }
     if (
@@ -1392,6 +1517,24 @@ export async function dueCampaigns(now = new Date()): Promise<{ id: string; tena
     due.push({ id: row.id, tenantId: row.tenantId });
   }
   return due;
+}
+
+/** The oldest last message among these people: a reminder, or the opener for anyone without one. */
+async function oldestLastMessage(where: Record<string, unknown>): Promise<Date | null> {
+  const [opener, reminder] = await Promise.all([
+    prisma.campaignSend.findFirst({
+      where: { ...where, reminderSentAt: null, sentAt: { not: null } },
+      orderBy: { sentAt: "asc" },
+      select: { sentAt: true },
+    }),
+    prisma.campaignSend.findFirst({
+      where: { ...where, reminderSentAt: { not: null } },
+      orderBy: { reminderSentAt: "asc" },
+      select: { reminderSentAt: true },
+    }),
+  ]);
+  const times = [opener?.sentAt, reminder?.reminderSentAt].filter((d): d is Date => d != null);
+  return times.length ? new Date(Math.min(...times.map((d) => d.getTime()))) : null;
 }
 
 export type CampaignWakeReason = "quiet_hours" | "daily_ceiling" | "waiting_follow_up" | "not_due" | "continue";
@@ -1425,36 +1568,12 @@ export async function nextCampaignWake(
       at = pass(now);
     }
     const steps = parseFollowUps(campaign.followUps);
-    const opener = await prisma.campaignSend.findFirst({
-      where: {
-        campaignId,
-        tenantId,
-        status: "sent",
-        startedAt: null,
-        escalatedAt: null,
-        reminderSentAt: null,
-        reminderClaimedAt: null,
-        sentAt: { not: null },
-      },
-      orderBy: { sentAt: "asc" },
-      select: { sentAt: true },
-    });
-    const reminder = await prisma.campaignSend.findFirst({
-      where: {
-        campaignId,
-        tenantId,
-        status: "sent",
-        startedAt: null,
-        escalatedAt: null,
-        reminderSentAt: { not: null },
-      },
-      orderBy: { reminderSentAt: "asc" },
-      select: { reminderSentAt: true },
-    });
-    const silenceAt = earliestSilenceAt(steps, {
-      openerSentAt: opener?.sentAt ?? null,
-      reminderSentAt: reminder?.reminderSentAt ?? null,
-    });
+    const stages = sendSteps(steps).length + (escalateStepOf(steps) ? 1 : 0);
+    const lastMessages: (Date | null)[] = [];
+    for (let reminders = 0; reminders < stages; reminders++) {
+      lastMessages.push(await oldestLastMessage(silentWhere(campaignId, tenantId, steps, reminders)));
+    }
+    const silenceAt = earliestSilenceAt(steps, lastMessages);
     if (silenceAt) {
       const inside = inSendWindow(silenceAt, tz, window) ? silenceAt : pass(silenceAt);
       if (inside && (!at || inside < at)) at = inside;

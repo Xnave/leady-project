@@ -1,11 +1,14 @@
 import { redirect } from "next/navigation";
-import { getConnector } from "@/lib/client-sources/registry";
+import { CSV_KIND } from "@/lib/client-sources/csv";
+import { messageFields } from "@/lib/client-sources/message-fields";
+import { relTime } from "@/components/crm/format";
 import { prisma } from "@/lib/db";
 import { formatPhoneDisplay } from "@/lib/leads";
 import { requirePermissionForPage } from "@/lib/tenant-role";
 import type { UiLang } from "@/lib/ui";
 import { loadCampaignSettings, tenantWhatsAppAccount } from "./store";
 import { expectedParamCount } from "./manage";
+import { contactCounts, filledCounts, sampleLeads, samplePeople, type SamplePerson } from "./sample-people";
 
 /** Owner/admin page guard. Templates stay available when the campaigns add-on is off. */
 export async function templatePageAccess() {
@@ -22,26 +25,31 @@ export async function campaignPageAccess() {
 }
 
 export type EditorTemplate = { id: string; title: string; text: string; body: string; category: string; paramCount: number; examples: string[] };
-export type EditorSource = { id: string; label: string; kind: string };
-export type MappedTag = { key: string; label: string };
+export type MappedTag = { key: string; label: string; /** People with a phone who have a value. */ filled: number };
+export type EditorSource = {
+  id: string;
+  label: string;
+  kind: string;
+  tags: MappedTag[];
+  /** People with a usable phone. The sending rules can leave some of them out. */
+  reachable: number;
+  /** Of those, how many have a name. */
+  named: number;
+  /** "2 hours ago", "" before the first sync. */
+  updated: string;
+  /** False for a file, which changes only when a new one is uploaded. */
+  syncs: boolean;
+  /** A few people for the live preview. */
+  people: SamplePerson[];
+};
 
-function mappedTags(kinds: string[], lang: UiLang): MappedTag[] {
-  const seen = new Set<string>();
-  const tags: MappedTag[] = [];
-  for (const kind of kinds) {
-    const connector = getConnector(kind);
-    if (!connector) continue;
-    for (const field of connector.fieldCatalog) {
-      if (field.type !== "text" || !field.agentVisible || field.phoneKey || seen.has(field.key)) continue;
-      seen.add(field.key);
-      tags.push({ key: field.key, label: field.label[lang] });
-    }
-  }
-  return tags;
+/** Fields of this source that a template variable can use. */
+export function mappedTags(source: { kind: string; config: unknown }, lang: UiLang, filled: Map<string, number>): MappedTag[] {
+  return messageFields(source).map((f) => ({ key: f.key, label: f.label[lang], filled: filled.get(f.key) ?? 0 }));
 }
 
-export async function editorData(tenantId: string, lang: UiLang) {
-  const [templates, sources, tenant, account] = await Promise.all([
+export async function editorData(tenantId: string, lang: UiLang, leadIds: string[] = []) {
+  const [templates, sources, tenant, account, counts, leads] = await Promise.all([
     prisma.whatsAppTemplate.findMany({
       where: { tenantId, status: "APPROVED" },
       orderBy: { createdAt: "desc" },
@@ -50,10 +58,16 @@ export async function editorData(tenantId: string, lang: UiLang) {
     prisma.clientSource.findMany({
       where: { tenantId },
       orderBy: { createdAt: "asc" },
-      select: { id: true, label: true, kind: true },
+      select: { id: true, label: true, kind: true, config: true, lastSyncAt: true },
     }),
     prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
     tenantWhatsAppAccount(tenantId),
+    contactCounts(tenantId),
+    sampleLeads(tenantId, leadIds),
+  ]);
+  const [people, filled] = await Promise.all([
+    Promise.all(sources.map((s) => samplePeople(tenantId, { sourceId: s.id }))),
+    Promise.all(sources.map((s) => filledCounts(tenantId, s))),
   ]);
   return {
     templates: templates.map(
@@ -67,13 +81,27 @@ export async function editorData(tenantId: string, lang: UiLang) {
         examples: Array.isArray(t.examples) ? t.examples.filter((e): e is string => typeof e === "string") : [],
       }),
     ),
-    sources,
-    mappedTags: mappedTags(sources.map((s) => s.kind), lang),
+    sources: sources.map(
+      (s, i): EditorSource => ({
+        id: s.id,
+        label: s.label,
+        kind: s.kind,
+        tags: mappedTags(s, lang, filled[i]),
+        reachable: counts.get(s.id)?.reachable ?? 0,
+        named: counts.get(s.id)?.named ?? 0,
+        updated: s.lastSyncAt ? relTime(s.lastSyncAt.toISOString(), lang) : "",
+        syncs: s.kind !== CSV_KIND,
+        people: people[i],
+      }),
+    ),
+    leads,
     hasClientSource: sources.length > 0,
     businessName: tenant?.name ?? "",
     whatsappPhone: account ? formatPhoneDisplay(account.phone) || account.phone : null,
   };
 }
+
+export type EditorData = Awaited<ReturnType<typeof editorData>>;
 
 /** Lead ids from the leads page, kept only when they belong to this tenant. */
 export async function pickedLeadIds(tenantId: string, raw: string | undefined): Promise<string[]> {

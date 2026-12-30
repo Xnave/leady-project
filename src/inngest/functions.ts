@@ -5,6 +5,7 @@ import { cronStep } from "./db-down";
 import { runTurnNow, sendAndSave, type NudgeRequestedEvent } from "@/lib/flow/run-turn";
 import { loadTurnContext } from "@/lib/conversations";
 import { agentRepliesAllowed } from "@/lib/flow/agent-replies";
+import { isMutedByCampaign } from "@/lib/campaigns/outreach";
 import { isReplyPaused } from "@/lib/channels/reply-pause";
 import { draftNudgeReply } from "@/lib/flow/llm";
 import { leadRepliedSinceAnchor } from "@/lib/flow/helpers";
@@ -128,6 +129,9 @@ export const nudgeIfSilent = inngest.createFunction(
       if (!agentRepliesAllowed(ctx)) return { skipped: "agent_replies_disabled" };
       if (await isReplyPaused(data.tenantId, convo.lead.externalUserId)) {
         return { skipped: "reply_paused" };
+      }
+      if (await isMutedByCampaign(data.tenantId, convo.lead.externalUserId)) {
+        return { skipped: "campaign_muted" };
       }
       const stage = flow.stages[data.expectedStage];
       if (!stage) return { skipped: "missing-stage" };
@@ -278,15 +282,11 @@ export const clientSourceSync = inngest.createFunction(
       const { finishSourceSync } = await import("@/lib/client-sources/store");
       return finishSourceSync(tenantId, sourceId, counts, mode, complete);
     });
-    if (stats.created > 0) {
+    // A resumed CSV upload may have added people in the attempt that failed, so a new version always counts.
+    if (stats.created > 0 || stats.versionActivated) {
       const waiting = await step.run("waiting-campaigns", async () => {
-        const { reopenDoneFollowingCampaigns } = await import("@/lib/campaigns/engine");
-        await reopenDoneFollowingCampaigns(tenantId);
-        const { prisma: db } = await import("@/lib/db");
-        return db.campaign.findMany({
-          where: { tenantId, status: "scheduled", waitReason: "waiting_for_clients" },
-          select: { id: true },
-        });
+        const { campaignsForNewClients } = await import("@/lib/campaigns/engine");
+        return campaignsForNewClients(tenantId, sourceId);
       });
       if (waiting.length) {
         const { campaignRunEvent } = await import("@/lib/campaigns/run-event");
@@ -301,13 +301,16 @@ export const clientSourceSync = inngest.createFunction(
   },
 );
 
-/** Same minute as crm-digest, so both share one Neon wake. A full sync stays manual. */
+/**
+ * Same minute as crm-digest, so both share one Neon wake. A full sync stays manual.
+ * A CSV source changes only when someone uploads a file, so there is nothing to poll.
+ */
 export const clientSourcesHourly = inngest.createFunction(
   { id: "client-sources-hourly", retries: 1 },
   { cron: "0 * * * *" },
   async ({ step }) => {
     const sources = await step.run("sources", () =>
-      cronStep(() => prisma.clientSource.findMany({ select: { id: true, tenantId: true } })),
+      cronStep(() => prisma.clientSource.findMany({ where: { kind: { not: "csv" } }, select: { id: true, tenantId: true } })),
     );
     if (!sources.length) return { sources: 0 };
     const { syncEvent } = await import("@/lib/client-sources/dispatch");
@@ -412,6 +415,35 @@ export const campaignRun = inngest.createFunction(
   },
 );
 
+/**
+ * Sorts a campaign reply into the campaign's labels. Waits for two quiet minutes (15 at
+ * most) so messages sent one after another are read together. One run per recipient.
+ */
+export const classifyCampaignReplies = inngest.createFunction(
+  {
+    id: "campaign-reply-classify",
+    retries: 4,
+    debounce: { key: "event.data.sendId", period: "2m", timeout: "15m" },
+    concurrency: [{ key: "event.data.sendId", limit: 1 }],
+  },
+  { event: "campaigns/reply.received" },
+  ({ event, step }) => classifyStep(step, event.data as { tenantId: string; sendId: string }),
+);
+
+/** The same, when the owner asks for it. No wait. */
+export const reclassifyCampaignReplies = inngest.createFunction(
+  { id: "campaign-reply-reclassify", retries: 4, concurrency: [{ key: "event.data.sendId", limit: 1 }, { limit: 5 }] },
+  { event: "campaigns/reply.reclassify" },
+  ({ event, step }) => classifyStep(step, event.data as { tenantId: string; sendId: string }),
+);
+
+function classifyStep(step: GetStepTools<typeof inngest>, data: { tenantId: string; sendId: string }) {
+  return step.run("classify", async () => {
+    const { classifyCampaignReply } = await import("@/lib/campaigns/classify");
+    return classifyCampaignReply(data.tenantId, data.sendId);
+  });
+}
+
 /** Drop expired demo tenants and wipe page text still inside the rate-limit window. */
 // export const purgeRapidDemos = inngest.createFunction(
 //   { id: "purge-rapid-demos", retries: 1 },
@@ -430,6 +462,6 @@ function cronsEnabled(): boolean {
 
 const cronFunctions = cronsEnabled() ? [crmDigest, clientSourcesHourly] : [];
 
-export const inngestFunctions = [runAgentTurn, nudgeIfSilent, ownerAlert, clientSourceSync, campaignRun, campaignWait, ...cronFunctions
+export const inngestFunctions = [runAgentTurn, nudgeIfSilent, ownerAlert, clientSourceSync, campaignRun, campaignWait, classifyCampaignReplies, reclassifyCampaignReplies, ...cronFunctions
     // , purgeRapidDemos
 ];

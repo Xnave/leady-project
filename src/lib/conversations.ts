@@ -300,7 +300,7 @@ export async function persistInboundIfNew(opts: {
     ]);
     // CRM refresh is deferred to the turn so enqueue is not blocked.
     const fromPhone = typeof extraFields.phone === "string" ? extraFields.phone : opts.from;
-    await safeRecordCampaignReply(opts.tenantId, fromPhone, opts.text);
+    await safeRecordCampaignReply(opts.tenantId, fromPhone, opts.text, { id: message.id, leadId: lead.id, at: now });
     return { conversationId: conversation.id, messageId: message.id, leadId: lead.id };
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {

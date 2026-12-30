@@ -20,6 +20,16 @@ describe("primaryOutboundIdempotencyKey", () => {
   });
 });
 
+describe("a muted campaign", () => {
+  it("skips the turn before any LLM work, but still refreshes the lead", () => {
+    const src = readFileSync(join(__dirname, "run-turn.ts"), "utf8");
+    const gate = src.indexOf("isMutedByCampaign(ctx.tenantId");
+    expect(gate).toBeGreaterThan(-1);
+    expect(gate).toBeLessThan(src.indexOf("interpretTurn("));
+    expect(src.slice(gate, gate + 500)).toContain("safeRefreshLeadState(ctx.tenantId, ctx.lead.id)");
+  });
+});
+
 describe("turnTasksSince", () => {
   it("uses the caller's anchor when given, else the worker start", () => {
     expect(turnTasksSince({ tasksSince: 1_000 }, 5_000)).toEqual(new Date(1_000));

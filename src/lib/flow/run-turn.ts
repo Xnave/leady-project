@@ -24,6 +24,7 @@ import { interpretTurn } from "@/lib/flow/interpreter";
 import { answerFaq, classifyIntent, draftQuestion, extractFields, talkTurn } from "@/lib/flow/llm";
 import { ensureFlowRegistry } from "@/lib/flow/capabilities";
 import { agentRepliesAllowed } from "@/lib/flow/agent-replies";
+import { isMutedByCampaign } from "@/lib/campaigns/outreach";
 import { isReplyPaused } from "@/lib/channels/reply-pause";
 import { callbackPhone, savedPhone } from "@/lib/flow/booking-collect";
 import {
@@ -355,12 +356,15 @@ async function runTurn(opts: RunTurnOpts) {
   const rapidDemo = ctx.lead.fields.rapidDemo === true;
   await rememberReplyLanguage(ctx);
   const senderPaused = await isReplyPaused(ctx.tenantId, ctx.lead.externalUserId);
-  if (!agentRepliesAllowed(ctx) || senderPaused) {
+  const campaignMuted = !senderPaused && (await isMutedByCampaign(ctx.tenantId, ctx.lead.externalUserId));
+  if (!agentRepliesAllowed(ctx) || senderPaused || campaignMuted) {
+    // The message is saved either way, so the lead's clocks and stage still follow it.
+    await safeRefreshLeadState(ctx.tenantId, ctx.lead.id);
     return {
       skipped: "agent_replies_disabled",
       conversationId: opts.conversationId,
       stage: ctx.conversation.flowState,
-      action: senderPaused ? "reply_paused" : "agent_replies_disabled",
+      action: senderPaused ? "reply_paused" : campaignMuted ? "campaign_muted" : "agent_replies_disabled",
       nudgeEvent: null,
       rapidDemo,
     } satisfies SkippedTurnResult;

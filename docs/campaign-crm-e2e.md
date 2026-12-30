@@ -20,7 +20,7 @@ On boot the mock seeds two clients with **random** `externalId`s (`drip-<hex>`) 
    - Config can stay at defaults (`path`: `/clients`)
 
 5. Campaigns addon on, approved WhatsApp template, terms accepted.
-6. Create a **clients** campaign with this HTTP source (`sourceId` = that source, or `all` if appropriate). Confirm it so it freezes / runs, then let the queue drain until `waiting_for_clients` (following-source campaigns stay open).
+6. Create a **clients** campaign with this HTTP source (`sourceId` = that source). Confirm it so it freezes / runs, then let the queue drain until `waiting_for_clients` (following-source campaigns stay open).
 
 7. Allowlist test phones when running locally (`CAMPAIGN_ALLOWLIST` and/or campaign allow-list UI). Without a Zernio `sk_` key, sends are dry-run (`error: dry_run`) and **do not** create leads/threads.
 

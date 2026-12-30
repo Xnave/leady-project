@@ -1,5 +1,6 @@
 "use client";
 
+import { Pause, Play, X, Zap } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { UiCopy } from "@/lib/ui";
@@ -10,9 +11,10 @@ export function CampaignActions({ id, status, copy }: { id: string; status: stri
   const router = useRouter();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [sure, setSure] = useState(false);
 
   async function act(action: "pause" | "resume" | "cancel") {
-    if (action === "cancel" && !window.confirm(copy.actions.cancelConfirm)) return;
+    setSure(false);
     setBusy(action);
     setError("");
     try {
@@ -47,28 +49,42 @@ export function CampaignActions({ id, status, copy }: { id: string; status: stri
   const canCancel = ["draft", "scheduled", "sending", "paused"].includes(status);
   const canRun = status === "scheduled" || status === "sending";
   return (
-    <div className="field-form-actions campaign-actions">
-      {canRun ? (
-        <button type="button" className="btn" disabled={busy !== ""} onClick={() => void runNow()}>
-          {busy === "run" ? copy.actions.running : copy.actions.runNow}
-        </button>
-      ) : null}
+    <>
       {canPause ? (
         <button type="button" className="btn-secondary" disabled={busy !== ""} onClick={() => void act("pause")}>
-          {copy.actions.pause}
+          <Pause size={16} aria-hidden="true" /> {copy.actions.pause}
         </button>
       ) : null}
       {canResume ? (
-        <button type="button" className="btn" disabled={busy !== ""} onClick={() => void act("resume")}>
-          {copy.actions.resume}
+        <button type="button" className="btn-secondary" disabled={busy !== ""} onClick={() => void act("resume")}>
+          <Play size={16} aria-hidden="true" /> {copy.actions.resume}
+        </button>
+      ) : null}
+      {canRun ? (
+        <button type="button" className="btn-secondary" disabled={busy !== ""} onClick={() => void runNow()}>
+          <Zap size={16} aria-hidden="true" /> {busy === "run" ? copy.actions.running : copy.actions.runNow}
         </button>
       ) : null}
       {canCancel ? (
-        <button type="button" className="btn-ghost" disabled={busy !== ""} onClick={() => void act("cancel")}>
-          {copy.actions.cancel}
+        <button
+          type="button"
+          className={`btn-secondary cmp-cancel${sure ? " sure" : ""}`}
+          disabled={busy !== ""}
+          onClick={(e) => {
+            // A double click must not both ask and answer.
+            if (sure && e.detail < 2) void act("cancel");
+            else setSure(true);
+          }}
+          onBlur={() => setSure(false)}
+        >
+          <X size={16} aria-hidden="true" /> {sure ? copy.actions.cancelSure : copy.actions.cancel}
         </button>
       ) : null}
-      {error ? <p className="campaign-error">{error}</p> : null}
-    </div>
+      {sure || error ? (
+        <p className={`cmp-actions-note${error ? " bad" : ""}`} role="status">
+          {error || copy.actions.cancelConfirm}
+        </p>
+      ) : null}
+    </>
   );
 }

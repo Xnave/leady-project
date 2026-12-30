@@ -29,9 +29,29 @@ function leadRow(overrides: Record<string, unknown> = {}) {
     conversations: [{ flowState: "talk", agent: { flow: { start: "talk", stages: {} } } }],
     requests: [],
     hitlTasks: [],
+    campaignSends: [],
     ...overrides,
   };
 }
+
+describe("campaign reply signal", () => {
+  const at = new Date("2026-10-05T10:00:00Z");
+  const reply = async (outcome: string, lastReplyAt: Date) => {
+    findFirst.mockResolvedValue(leadRow({ campaignSends: [{ outcome, lastReplyAt }] }));
+    return (await loadLeadStateSnapshot("t1", "l1"))?.signals.campaignReply;
+  };
+
+  it("maps built-in labels to a stage, and the owner's own labels to none", async () => {
+    expect(await reply("postponed", at)).toBe("postponed");
+    expect(await reply("details_received", at)).toBe("qualified");
+    expect(await reply("c_abc", at)).toBeNull();
+    expect(await reply("unclear", at)).toBeNull();
+  });
+
+  it("stops applying once the lead writes outside the campaign", async () => {
+    expect(await reply("postponed", new Date("2026-08-01T10:00:00Z"))).toBeNull();
+  });
+});
 
 describe("loadLeadStateSnapshot clocks", () => {
   beforeEach(() => {

@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { messageFields } from "@/lib/client-sources/message-fields";
 import { normalizeClientPhone } from "@/lib/client-sources/phone";
 import { prisma } from "@/lib/db";
 import { uiCopy, type UiLang } from "@/lib/ui";
@@ -10,16 +11,21 @@ import {
   CAMPAIGN_SEND_GAP_DEFAULT_MS,
   CAMPAIGN_SEND_GAP_MAX_MS,
   CAMPAIGN_SEND_GAP_MIN_MS,
-  documentsFollowUps,
+  escalateStepOf,
   followUpStepSchema,
   GOALS,
+  MAX_REMINDERS,
   nextStatus,
   paramSchema,
+  parseFollowUps,
+  sendSteps,
   sendWindowSchema,
   type CampaignAction,
 } from "./rules";
 import { loadCampaignSettings } from "./store";
 import { termsAccepted } from "./settings";
+import { replyOutcomesSchema } from "./outcomes";
+import { countRecipients } from "./progress";
 import { isSendable, templateVariables } from "./templates";
 
 /**
@@ -42,12 +48,16 @@ export const campaignInputSchema = z.object({
   scheduledAt: z.string().datetime({ offset: true }).nullable().default(null),
   /** Null keeps the Israeli default. */
   sendWindow: sendWindowSchema.nullable().default(null),
-  /** Empty keeps a single send. A reminder template becomes one reminder, then one advisor task. */
-  followUps: z.array(followUpStepSchema).max(4).default([]),
-  /** Shorthand for the documents sequence: reminder template, then a task. */
-  reminderTemplateId: z.string().min(1).nullable().default(null),
-  /** Hours of silence before the reminder, and again before the task. */
-  followUpHours: z.number().int().min(1).max(24 * 30).default(48),
+  /** Empty keeps a single send. Otherwise up to two reminders, then an optional advisor task. */
+  followUps: z
+    .array(followUpStepSchema)
+    .refine((steps) => steps.filter((s) => s.onSilence === "send").length <= MAX_REMINDERS)
+    .refine((steps) => steps.filter((s) => s.onSilence === "escalate").length <= 1)
+    .default([]),
+  /** Off keeps the agent silent for people whose last campaign message is from this campaign. */
+  agentReplies: z.boolean().default(true),
+  /** Labels for replies. Empty means replies are not classified. */
+  replyOutcomes: replyOutcomesSchema.default([]),
   /** Milliseconds between recipients. Defaults to 30 seconds. */
   sendGapMs: z.number().int().min(CAMPAIGN_SEND_GAP_MIN_MS).max(CAMPAIGN_SEND_GAP_MAX_MS).default(CAMPAIGN_SEND_GAP_DEFAULT_MS),
 });
@@ -70,6 +80,7 @@ export type CampaignError =
   | "template_not_found"
   | "template_not_approved"
   | "params_mismatch"
+  | "unknown_field"
   | "not_found"
   | "not_draft"
   | "declaration_required"
@@ -90,24 +101,34 @@ export function expectedParamCount(body: string): number {
   return vars.length ? Math.max(...vars) : 0;
 }
 
-function stepsOf(input: CampaignInput) {
-  if (input.reminderTemplateId) return documentsFollowUps(input.reminderTemplateId, input.followUpHours * 60 * 60 * 1000);
-  return input.followUps.filter((step) => step.onSilence === "escalate" || step.templateId);
-}
-
 async function checkTemplate(tenantId: string, input: CampaignInput): Promise<CampaignError | null> {
   const template = await prisma.whatsAppTemplate.findFirst({ where: { id: input.templateId, tenantId } });
   if (!template) return "template_not_found";
   if (!isSendable(template.status)) return "template_not_approved";
   if (input.params.length !== expectedParamCount(template.body)) return "params_mismatch";
-  for (const step of stepsOf(input)) {
+  for (const step of parseFollowUps(input.followUps)) {
     if (!step.templateId) continue;
     const follow = await prisma.whatsAppTemplate.findFirst({ where: { id: step.templateId, tenantId } });
     if (!follow) return "template_not_found";
     if (!isSendable(follow.status)) return "template_not_approved";
-    if (input.params.length !== expectedParamCount(follow.body)) return "params_mismatch";
+    if ((step.params ?? input.params).length !== expectedParamCount(follow.body)) return "params_mismatch";
   }
   return null;
+}
+
+/** A field the audience's sources do not have would skip everyone, unless there is text to use instead. */
+async function checkFields(tenantId: string, input: CampaignInput): Promise<CampaignError | null> {
+  const specs = [...input.params, ...parseFollowUps(input.followUps).flatMap((s) => s.params ?? [])];
+  const needed = specs.filter((s) => s.source === "mapped" && !s.fallback.trim()).map((s) => s.key);
+  if (!needed.length) return null;
+  if (input.audience.kind !== "clients") return "unknown_field";
+  const { sourceId } = input.audience;
+  const sources = await prisma.clientSource.findMany({
+    where: { tenantId, ...(sourceId && sourceId !== "all" ? { id: sourceId } : {}) },
+    select: { kind: true, config: true },
+  });
+  const known = new Set(sources.flatMap((s) => messageFields(s).map((f) => f.key)));
+  return needed.every((key) => known.has(key)) ? null : "unknown_field";
 }
 
 /** A specific source must belong to this tenant. "all" and a frozen audience do not name one. */
@@ -132,7 +153,9 @@ function data(input: CampaignInput) {
     scheduledAt: input.scheduledAt ? new Date(input.scheduledAt) : null,
     sendWindow: input.sendWindow ?? Prisma.DbNull,
     sendGapMs: input.sendGapMs,
-    followUps: stepsOf(input),
+    followUps: parseFollowUps(input.followUps),
+    agentReplies: input.agentReplies,
+    replyOutcomes: input.replyOutcomes,
   };
 }
 
@@ -156,6 +179,8 @@ export async function createCampaign(
   if (bad) return { error: bad };
   const badAudience = await checkAudience(tenantId, parsed.data);
   if (badAudience) return { error: badAudience };
+  const badField = await checkFields(tenantId, parsed.data);
+  if (badField) return { error: badField };
   const row = await prisma.campaign.create({ data: { tenantId, createdBy: actor.actorLabel, ...data(parsed.data) } });
   return { id: row.id };
 }
@@ -164,12 +189,12 @@ export async function updateCampaign(
   tenantId: string,
   id: string,
   raw: unknown,
-): Promise<{ ok: true; needsReconfirm?: true } | { error: CampaignError; detail?: string }> {
+): Promise<{ ok: true; needsReconfirm?: true; wake?: true } | { error: CampaignError; detail?: string }> {
   const denied = await gate(tenantId);
   if (denied) return { error: denied };
   const current = await prisma.campaign.findFirst({
     where: { id, tenantId },
-    select: { status: true, audience: true, materializedAt: true },
+    select: { status: true, audience: true, materializedAt: true, followUps: true },
   });
   if (!current) return { error: "not_found" };
   if (!["draft", "paused", "scheduled", "sending"].includes(current.status)) return { error: "not_draft" };
@@ -179,12 +204,17 @@ export async function updateCampaign(
   if (bad) return { error: bad };
   const badAudience = await checkAudience(tenantId, parsed.data);
   if (badAudience) return { error: badAudience };
+  const badField = await checkFields(tenantId, parsed.data);
+  if (badField) return { error: badField };
 
   const invalidate = Boolean(current.materializedAt) && audienceChanged(current, parsed.data);
   if (!invalidate) {
     const res = await prisma.campaign.updateMany({ where: { id, tenantId, status: current.status }, data: data(parsed.data) });
     if (res.count === 0) return { error: "not_draft" };
-    return { ok: true };
+    // A waiting campaign sleeps until the old delay, so a new one needs a run to plan the next wake.
+    const before = JSON.stringify(parseFollowUps(current.followUps));
+    const replan = current.status === "scheduled" && current.materializedAt && before !== JSON.stringify(parseFollowUps(parsed.data.followUps));
+    return replan ? { ok: true, wake: true } : { ok: true };
   }
 
   const cleared = await prisma.$transaction(async (tx) => {
@@ -227,15 +257,32 @@ export async function audiencePage(
   return pageAudience(campaign, opts);
 }
 
-export async function previewRecipient(
-  tenantId: string,
-  id: string,
-  who: { contactId?: string | null; leadId?: string | null },
-  paramsOverride?: unknown,
-) {
-  const campaign = await prisma.campaign.findFirst({ where: { id, tenantId }, include: { template: templateText } });
-  if (!campaign) return { error: "not_found" as const };
-  return fillAudienceMessage(campaign, who, new Date(), paramsOverride);
+export type CampaignMessage = { title: string; text: string; delayMs: number };
+
+/** The opener and each reminder, filled for one person. Variables stay as they are when there is nobody, or a value is missing. */
+export async function campaignMessages(
+  campaign: Parameters<typeof fillAudienceMessage>[0] & { followUps: unknown; template: { title: string; text: string } },
+  who: { contactId: string | null; leadId: string | null } | null,
+): Promise<{ opener: CampaignMessage; reminders: CampaignMessage[]; taskAfterMs: number | null }> {
+  const steps = parseFollowUps(campaign.followUps);
+  const reminders = sendSteps(steps);
+  const templates = reminders.length
+    ? await prisma.whatsAppTemplate.findMany({
+        where: { tenantId: campaign.tenantId, id: { in: reminders.flatMap((r) => r.templateId ?? []) } },
+        select: { id: true, title: true, text: true, category: true },
+      })
+    : [];
+  const fill = async (template: { title: string; text: string; category: string }, params: unknown, delayMs: number): Promise<CampaignMessage> => {
+    const filled = who ? await fillAudienceMessage({ ...campaign, template }, who, new Date(), params) : null;
+    return { title: template.title, text: filled && "text" in filled ? filled.text : template.text, delayMs };
+  };
+  return {
+    opener: await fill(campaign.template, campaign.params, 0),
+    reminders: await Promise.all(
+      reminders.map((r) => fill(templates.find((t) => t.id === r.templateId) ?? { title: "", text: "", category: "" }, r.params ?? campaign.params, r.delayMs)),
+    ),
+    taskAfterMs: escalateStepOf(steps)?.delayMs ?? null,
+  };
 }
 
 function digits(value: string): string {
@@ -409,6 +456,21 @@ function emptyMetrics(): CampaignMetrics {
   return { queued: 0, sending: 0, sent: 0, failed: 0, skipped: 0, unknown: 0 };
 }
 
+/** Campaigns that take new people from this source, newest first. */
+export async function campaignsUsingSource(tenantId: string, sourceId: string) {
+  const rows = await prisma.campaign.findMany({
+    where: { tenantId },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+    select: { id: true, name: true, status: true, audience: true },
+  });
+  return rows.flatMap(({ audience: raw, ...campaign }) => {
+    const audience = parseAudience(raw);
+    const uses = audience?.kind === "clients" && (audience.sourceId === "all" || audience.sourceId === sourceId);
+    return uses ? [campaign] : [];
+  });
+}
+
 export async function listCampaigns(tenantId: string) {
   const [rows, counts] = await Promise.all([
     prisma.campaign.findMany({
@@ -446,9 +508,17 @@ export async function campaignDetail(tenantId: string, id: string) {
     include: { template: true, declaration: true },
   });
   if (!campaign) return null;
-  const [byStatus, byReason, recent] = await Promise.all([
+  const groups = (answered: boolean) =>
+    prisma.campaignSend.groupBy({
+      by: ["status", "remindersSent", "outcome"],
+      where: { campaignId: id, tenantId, repliedAt: answered ? { not: null } : null },
+      _count: { _all: true },
+    });
+  const [byStatus, byReason, silent, answered, recent] = await Promise.all([
     prisma.campaignSend.groupBy({ by: ["status"], where: { campaignId: id, tenantId }, _count: { _all: true } }),
     prisma.campaignSend.groupBy({ by: ["skipReason"], where: { campaignId: id, tenantId, status: "skipped" }, _count: { _all: true } }),
+    groups(false),
+    groups(true),
     prisma.campaignSend.findMany({
       where: { campaignId: id, tenantId },
       orderBy: [{ sentAt: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }],
@@ -463,6 +533,16 @@ export async function campaignDetail(tenantId: string, id: string) {
         sentAt: true,
         leadId: true,
         contactId: true,
+        remindersSent: true,
+        repliedAt: true,
+        lastReplyAt: true,
+        outcome: true,
+        outcomeLabel: true,
+        outcomeReason: true,
+        outcomeSource: true,
+        outcomeAt: true,
+        suggestedStepText: true,
+        suggestedStepAt: true,
       },
     }),
   ]);
@@ -471,6 +551,10 @@ export async function campaignDetail(tenantId: string, id: string) {
   return {
     campaign,
     metrics,
+    counts: countRecipients([
+      ...silent.map((g) => ({ ...g, answered: false, count: g._count._all })),
+      ...answered.map((g) => ({ ...g, answered: true, count: g._count._all })),
+    ]),
     skipReasons: Object.fromEntries(byReason.map((r) => [r.skipReason, r._count._all])) as Record<string, number>,
     recent,
   };

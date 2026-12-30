@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ACTIVE_STAGES,
+  canGoCold,
   CLOSED_STAGES,
   isActiveStage,
   isClosedStage,
@@ -22,9 +23,13 @@ describe("crm types", () => {
   });
 
   it("classifies stages", () => {
-    expect(ACTIVE_STAGES).toEqual(["new", "talking", "qualified", "link_sent", "pending"]);
+    expect(ACTIVE_STAGES).toEqual(["new", "talking", "qualified", "link_sent", "pending", "postponed"]);
     expect(CLOSED_STAGES).toEqual(["lost", "not_relevant"]);
     expect(isActiveStage("pending")).toBe(true);
+    expect(isClosedStage("postponed")).toBe(false);
+    expect(stageRank("postponed")).toBe(-1);
+    expect(canGoCold("postponed")).toBe(false);
+    expect(canGoCold("talking")).toBe(true);
     expect(isActiveStage("won")).toBe(false);
     expect(isClosedStage("not_relevant")).toBe(true);
     expect(isPipelineStage("won")).toBe(true);

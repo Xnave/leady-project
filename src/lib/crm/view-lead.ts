@@ -146,6 +146,7 @@ const leadCore = {
   snoozedUntil: true,
   nextStepText: true,
   nextStepAt: true,
+  nextStepSource: true,
   lastLeadMessageAt: true,
   lastOutboundAt: true,
   updatedAt: true,
@@ -154,6 +155,12 @@ const leadCore = {
   notes: notesArgs,
   requests: requestsArgs,
   hitlTasks: hitlArgs,
+  campaignSends: {
+    where: { outcome: { not: "" } },
+    orderBy: { sentAt: "desc" as const },
+    take: 1,
+    select: { outcome: true, outcomeLabel: true, outcomeReason: true, campaign: { select: { name: true } } },
+  },
 };
 
 /** Chat-first peek: one thread, no timeline joins. */
@@ -193,10 +200,10 @@ const fullSelect = {
   },
   conversations: conversationsArgs(8),
   campaignSends: {
-    where: { status: "sent", sentAt: { not: null } },
+    where: { sentAt: { not: null }, OR: [{ status: "sent" }, { outcome: { not: "" } }] },
     orderBy: { sentAt: "desc" },
     take: 20,
-    select: { id: true, sentAt: true, params: true, campaign: { select: { name: true, template: { select: { text: true } } } } },
+    select: { id: true, sentAt: true, params: true, outcome: true, outcomeLabel: true, outcomeReason: true, campaign: { select: { name: true, template: { select: { text: true } } } } },
   },
 } satisfies Prisma.LeadSelect;
 
@@ -257,6 +264,7 @@ export async function loadLeadView(
   const activeRequest = requestRows.find((r) => r.status === "pending" || r.status === "approved") ?? null;
   const requestLine = activeRequest ? summarizeRequest(activeRequest, lang, labels) : null;
 
+  const campaignReply = lead.campaignSends.find((s) => s.outcome) ?? null;
   const row = buildLeadRowDTO(
     {
       id: lead.id,
@@ -270,6 +278,8 @@ export async function loadLeadView(
       snoozedUntil: lead.snoozedUntil,
       nextStepText: lead.nextStepText,
       nextStepAt: lead.nextStepAt,
+      nextStepSource: lead.nextStepSource,
+      campaignReply,
       lastLeadMessageAt: lead.lastLeadMessageAt,
       lastOutboundAt: lead.lastOutboundAt,
       updatedAt: lead.updatedAt,
@@ -296,7 +306,7 @@ export async function loadLeadView(
   const timeline =
     scope === "full"
       ? (() => {
-          const full = lead as typeof lead & {
+          const full = lead as unknown as Omit<typeof lead, "campaignSends"> & {
             stageEvents: {
               id: string;
               from: string;
@@ -444,6 +454,7 @@ export async function loadLeadView(
     conversationId: latestConversation?.id ?? null,
     conversationStatus: latestConversation?.status ?? null,
     messages: messages.map((m) => ({ id: m.id, role: m.role, text: m.text, createdAt: m.createdAt.toISOString() })),
+    replyReason: campaignReply?.outcomeReason ?? "",
     details: scope === "full" ? buildDetails(fields, ui) : [],
     requests:
       scope === "full"

@@ -32,9 +32,12 @@ function match(row: Row, where: Row | undefined): boolean {
         if (c.not === null ? v == null : v === c.not) return false;
         continue;
       }
-      if ("gte" in c && !(v instanceof Date && v >= (c.gte as Date))) return false;
-      if ("lte" in c && !(v instanceof Date && v <= (c.lte as Date))) return false;
-      if ("lt" in c && !(v instanceof Date && v < (c.lt as Date))) return false;
+      // Like SQL, a comparison with a missing value is never true.
+      if (v == null && ["gte", "lte", "lt", "gt"].some((op) => op in c)) return false;
+      if ("gte" in c && !((v as number) >= (c.gte as number))) return false;
+      if ("lte" in c && !((v as number) <= (c.lte as number))) return false;
+      if ("lt" in c && !((v as number) < (c.lt as number))) return false;
+      if ("gt" in c && !((v as number) > (c.gt as number))) return false;
       continue;
     }
     if (v !== cond) return false;
@@ -114,6 +117,8 @@ const {
   freezeAudience,
   finishCampaignRun,
   reopenDoneFollowingCampaigns,
+  campaignsForNewClients,
+  nextCampaignWake,
 } = await import("./engine");
 const { prisma } = await import("@/lib/db");
 
@@ -163,6 +168,7 @@ function seed(opts: { declaration?: boolean; phones?: string[] } = {}) {
     escalatedAt: null,
     reminderClaimedAt: null,
     reminderSentAt: null,
+    remindersSent: 0,
     createdAt: new Date(NOW.getTime() + i),
   }));
   db.suppression = [];
@@ -182,6 +188,7 @@ function contact(i: number, patch: Record<string, unknown> = {}) {
     leadId: null,
     mapped: {},
     skipped: false,
+    removedAt: null,
     startedAt: NOW,
     source: { kind: "smartnpv" },
     ...patch,
@@ -356,6 +363,7 @@ describe("sendCampaignChunk", () => {
         escalatedAt: null,
         reminderClaimedAt: null,
         reminderSentAt: null,
+    remindersSent: 0,
         threadRecordedAt: null,
         error: "",
         params: ["N0"],
@@ -363,8 +371,148 @@ describe("sendCampaignChunk", () => {
     ];
     expect(await prepareCampaignRun("t1", "c1", NOW)).toEqual({ go: false, reason: "done" });
     expect(db.message).toHaveLength(1);
-    expect(db.message[0]).toMatchObject({ providerMessageId: "campaign-s0", text: "hi {{1}}" });
+    expect(db.message[0]).toMatchObject({ providerMessageId: "campaign-s0", text: "hi N0" });
     expect(db.campaignSend[0].threadRecordedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("two reminders", () => {
+  const HOUR = 3600_000;
+  const later = (hours: number) => new Date(NOW.getTime() + hours * HOUR);
+
+  function seedReminders(opts: { task?: boolean } = {}) {
+    const template = (id: string, name: string, text: string) => ({ id, tenantId: "t1", accountId: "acc-1", name, language: "he", status: "APPROVED", category: "UTILITY", text });
+    db.whatsAppTemplate.push(template("a", "remind_a", "first {{1}}"), template("b", "remind_b", "second {{1}} {{2}}"));
+    listWhatsAppTemplates.mockImplementation(async () => [...approvedTemplate, ...db.whatsAppTemplate.slice(1)] as unknown as typeof approvedTemplate);
+    db.channelConnection = [{ id: "ch", tenantId: "t1", provider: "whatsapp", enabled: true, agentId: "agent-1" }];
+    db.conversation = [];
+    db.contact = [];
+    db.campaign[0].followUps = [
+      { templateId: "a", delayMs: 48 * HOUR, onSilence: "send" },
+      {
+        templateId: "b",
+        delayMs: 24 * HOUR,
+        onSilence: "send",
+        params: [
+          { source: "text", value: "x", fallback: "", key: "" },
+          { source: "business_name", value: "", fallback: "", key: "" },
+        ],
+      },
+      ...(opts.task === false ? [] : [{ templateId: null, delayMs: 24 * HOUR, onSilence: "escalate" }]),
+    ];
+    db.campaignSend = [
+      {
+        id: "s0",
+        tenantId: "t1",
+        campaignId: "c1",
+        phone: "972501111111",
+        name: "Dana Levi",
+        contactId: null,
+        leadId: null,
+        status: "sent",
+        error: "",
+        sentAt: new Date(NOW.getTime() - 48 * HOUR),
+        startedAt: null,
+        escalatedAt: null,
+        threadRecordedAt: NOW,
+        reminderClaimedAt: null,
+        reminderSentAt: null,
+        remindersSent: 0,
+        params: ["Dana"],
+      },
+    ];
+  }
+
+  it("opens one task after a silent opener when the campaign has no reminders", async () => {
+    seedReminders();
+    db.campaign[0].followUps = [{ templateId: null, delayMs: 48 * HOUR, onSilence: "escalate" }];
+    db.campaignSend[0].sentAt = later(-47);
+    expect(await prepareCampaignRun("t1", "c1", NOW)).toEqual({ go: false, reason: "waiting_follow_up" });
+    expect(db.campaignSend[0].escalatedAt).toBeNull();
+    expect(db.campaign[0]).toMatchObject({ status: "scheduled", waitReason: "waiting_follow_up" });
+    await prepareCampaignRun("t1", "c1", later(1));
+    expect(db.campaignSend[0].escalatedAt).toEqual(later(1));
+    expect(sendWhatsAppTemplate).not.toHaveBeenCalled();
+  });
+
+  it("sends each reminder once with its own template and variables, and saves both to the conversation", async () => {
+    seedReminders();
+    await sendCampaignChunk("t1", "c1", 10, NOW);
+    await sendCampaignChunk("t1", "c1", 10, NOW);
+    expect(sendWhatsAppTemplate).toHaveBeenCalledTimes(1);
+    expect(sendWhatsAppTemplate.mock.calls[0][0]).toMatchObject({ template: { name: "remind_a" }, params: ["Dana"] });
+
+    db.campaignSend[0].reminderSentAt = NOW;
+    expect((await sendCampaignChunk("t1", "c1", 10, later(23))).sent).toBe(0);
+    // Friday inside the send window.
+    expect((await sendCampaignChunk("t1", "c1", 10, later(24))).sent).toBe(1);
+    expect(sendWhatsAppTemplate.mock.calls[1][0]).toMatchObject({ template: { name: "remind_b" }, params: ["x", "Biz"] });
+    expect(db.campaignSend[0]).toMatchObject({ remindersSent: 2, reminderClaimedAt: null, params: ["Dana"] });
+    expect(db.message.map((m) => [m.providerMessageId, m.text])).toEqual([
+      ["campaign-s0-r1", "first Dana"],
+      ["campaign-s0-r2", "second x Biz"],
+    ]);
+  });
+
+  it.each([0, 1])("stops when the person wrote after the opener, even if the reply was never recorded (after %i reminders)", async (sent) => {
+    seedReminders();
+    if (sent) Object.assign(db.campaignSend[0], { remindersSent: 1, reminderSentAt: new Date(NOW.getTime() - 24 * HOUR) });
+    db.lead = [{ id: "l1", tenantId: "t1", externalUserId: "+972501111111" }];
+    db.conversation = [{ id: "cv", tenantId: "t1", leadId: "l1", status: "open" }];
+    db.message = [{ id: "m", tenantId: "t1", conversationId: "cv", role: "lead", text: "כן", createdAt: new Date(NOW.getTime() - HOUR) }];
+    await sendCampaignChunk("t1", "c1", 10, NOW);
+    expect(sendWhatsAppTemplate).not.toHaveBeenCalled();
+    expect(db.campaignSend[0].startedAt).toBeInstanceOf(Date);
+    expect(db.campaignSend[0].reminderClaimedAt).toBeNull();
+  });
+
+  it("does not count a message from before the opener as a reply", async () => {
+    seedReminders();
+    db.lead = [{ id: "l1", tenantId: "t1", externalUserId: "972501111111" }];
+    db.conversation = [{ id: "cv", tenantId: "t1", leadId: "l1", status: "open" }];
+    db.message = [{ id: "m", tenantId: "t1", conversationId: "cv", role: "lead", text: "old", createdAt: new Date(NOW.getTime() - 60 * HOUR) }];
+    expect((await sendCampaignChunk("t1", "c1", 10, NOW)).sent).toBe(1);
+  });
+
+  it("counts a reminder the previous release recorded as the first one", async () => {
+    seedReminders();
+    Object.assign(db.campaignSend[0], { reminderClaimedAt: new Date(NOW.getTime() - 25 * HOUR), reminderSentAt: new Date(NOW.getTime() - 25 * HOUR) });
+    expect(await prepareCampaignRun("t1", "c1", NOW)).toMatchObject({ go: true });
+    await sendCampaignChunk("t1", "c1", 10, NOW);
+    expect(sendWhatsAppTemplate).toHaveBeenCalledTimes(1);
+    expect(sendWhatsAppTemplate.mock.calls[0][0]).toMatchObject({ template: { name: "remind_b" } });
+  });
+
+  it("opens the task after the last reminder, or finishes when the task is off", async () => {
+    seedReminders();
+    const done = { remindersSent: 2, reminderSentAt: new Date(NOW.getTime() - 24 * HOUR) };
+    Object.assign(db.campaignSend[0], done);
+    await prepareCampaignRun("t1", "c1", NOW);
+    expect(db.hitlTask).toHaveLength(1);
+    expect(db.hitlTask[0]).toMatchObject({ reason: "campaign_no_start" });
+
+    seed();
+    seedReminders({ task: false });
+    Object.assign(db.campaignSend[0], done);
+    expect(await prepareCampaignRun("t1", "c1", NOW)).toEqual({ go: false, reason: "done" });
+    expect(db.hitlTask).toHaveLength(0);
+  });
+
+  it("wakes for the second reminder counted from the first, at the next open slot", async () => {
+    seedReminders();
+    // First reminder Thursday 21:00. A day later is Friday 21:00, so the next open slot is Sunday 09:00.
+    Object.assign(db.campaignSend[0], { remindersSent: 1, reminderSentAt: new Date("2026-11-05T19:00:00Z") });
+    db.campaign[0].status = "scheduled";
+    expect(await nextCampaignWake("t1", "c1", "waiting_follow_up", new Date("2026-11-05T19:01:00Z"))).toBe("2026-11-08T07:00:00.000Z");
+  });
+
+  it("ends the sequence with a task when a reminder variable has no value", async () => {
+    seedReminders();
+    (db.campaign[0].followUps as { params?: unknown }[])[0].params = [{ source: "mapped", value: "", fallback: "", key: "c_missing" }];
+    const res = await sendCampaignChunk("t1", "c1", 10, NOW);
+    expect(res).toMatchObject({ sent: 0, followUpsLeft: 0 });
+    expect(db.campaignSend[0]).toMatchObject({ error: "reminder_missing_param", reminderClaimedAt: null });
+    expect(db.hitlTask).toHaveLength(1);
   });
 });
 
@@ -442,6 +590,7 @@ describe("prepareCampaignRun", () => {
         escalatedAt: null,
         reminderClaimedAt: null,
         reminderSentAt: null,
+    remindersSent: 0,
         params: ["Dana"],
       },
     ];
@@ -452,7 +601,10 @@ describe("prepareCampaignRun", () => {
     expect(sendWhatsAppTemplate.mock.calls[0][0]).toMatchObject({ template: { name: "remind_1" }, phone: "972501111111" });
     expect(db.campaignSend[0].reminderSentAt).toBeInstanceOf(Date);
 
+    expect(db.campaignSend[0]).toMatchObject({ remindersSent: 1, reminderClaimedAt: null });
+
     db.campaignSend[0].reminderSentAt = null;
+    db.campaignSend[0].remindersSent = 0;
     db.campaignSend[0].reminderClaimedAt = null;
     db.campaignSend[0].sentAt = new Date(NOW.getTime() - 3600_000);
     expect(await prepareCampaignRun("t1", "c1", NOW)).toEqual({ go: false, reason: "waiting_follow_up" });
@@ -704,6 +856,24 @@ describe("resolveAudience clients", () => {
     if (one === "audience_too_large" || all === "audience_too_large") return;
     expect(one.map((r) => r.contactId)).toEqual(["contact-1"]);
     expect(all.map((r) => r.contactId).sort()).toEqual(["contact-1", "contact-2"]);
+  });
+
+  it("wakes only campaigns that follow the source with new people, reminders pending or not", async () => {
+    const base = { tenantId: "t1", templateId: "tpl", status: "scheduled", scheduledAt: NOW };
+    const follows = (sourceId: string | null) => ({ kind: "clients", sourceId });
+    db.campaign = [
+      { ...base, id: "clients", waitReason: "waiting_for_clients", audience: follows("src-1") },
+      { ...base, id: "reminder", waitReason: "waiting_follow_up", audience: follows("src-1") },
+      { ...base, id: "all", waitReason: "waiting_follow_up", audience: follows("all") },
+      { ...base, id: "done", status: "done", waitReason: "", audience: follows("src-1") },
+      { ...base, id: "other", waitReason: "waiting_follow_up", audience: follows("src-2") },
+      { ...base, id: "frozen", waitReason: "waiting_follow_up", audience: follows(null) },
+      { ...base, id: "leads", waitReason: "waiting_follow_up", audience: { kind: "leads", leadIds: ["x"] } },
+      { ...base, id: "quiet", waitReason: "quiet_hours", audience: follows("src-1") },
+      { ...base, id: "paused", status: "paused", waitReason: "waiting_follow_up", audience: follows("src-1") },
+      { ...base, id: "tenant2", tenantId: "t2", waitReason: "waiting_for_clients", audience: follows("all") },
+    ];
+    expect((await campaignsForNewClients("t1", "src-1")).map((c) => c.id).sort()).toEqual(["all", "clients", "done", "reminder"]);
   });
 
   it("keeps the first page when a refresh asks not to refuse the cap", async () => {

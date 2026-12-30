@@ -1,4 +1,4 @@
-import { COLD_AFTER_HOURS, isActiveStage, type FollowUpReason, type PipelineStage } from "./types";
+import { COLD_AFTER_HOURS, canGoCold, type FollowUpReason, type PipelineStage } from "./types";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -23,7 +23,7 @@ export function deriveFollowUp(i: FollowUpInput): FollowUp {
   if (i.openHandoffSince) return { reason: "handoff", at: i.openHandoffSince };
   if (i.pendingApprovalSince) return { reason: "approval", at: i.pendingApprovalSince };
   if (i.nextStepAt) return { reason: "reminder", at: i.nextStepAt };
-  if (!isActiveStage(i.stage) || !i.lastOutboundAt) return null;
+  if (!canGoCold(i.stage) || !i.lastOutboundAt) return null;
   if (i.lastLeadMessageAt && i.lastLeadMessageAt.getTime() >= i.lastOutboundAt.getTime()) {
     return null;
   }

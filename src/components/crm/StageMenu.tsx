@@ -93,6 +93,8 @@ export function StageMenu({
           <h6>{ui.crm.cols.stage}</h6>
           {RANKED_STAGES.map(item)}
           <hr />
+          {item("postponed")}
+          <hr />
           {CLOSED_STAGES.map(item)}
         </>
       )}

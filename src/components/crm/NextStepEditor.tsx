@@ -16,6 +16,7 @@ const PRESETS = [1, 3, 7] as const;
 export function NextStepEditor({
   text,
   at,
+  auto = false,
   ui,
   lang,
   clock,
@@ -24,6 +25,8 @@ export function NextStepEditor({
 }: {
   text: string | null;
   at: string | null;
+  /** Set from a campaign reply. */
+  auto?: boolean;
   ui: UiCopy;
   lang: "he" | "en";
   clock: Clock | null;
@@ -73,6 +76,7 @@ export function NextStepEditor({
       <div className="crm-sec-h">
         <Icon name="calPlus" small />
         {ui.crm.nextStep}
+        {auto ? <span className="badge">{ui.crm.auto}</span> : null}
       </div>
       {inputOpen ? (
         <input

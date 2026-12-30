@@ -1,6 +1,6 @@
 /** Pure row logic for the leads list: what the optimistic updates change, and what a view shows. */
 import type { CrmTab, LeadRowDTO } from "@/lib/crm/view";
-import { isActiveStage, type FollowUpReason, type PipelineStage } from "@/lib/crm/types";
+import { canGoCold, isActiveStage, type FollowUpReason, type PipelineStage } from "@/lib/crm/types";
 
 export type ViewFilter = { tab: CrmTab; stage?: PipelineStage; reason?: FollowUpReason; channel?: string };
 
@@ -47,7 +47,7 @@ export function matchesView(r: LeadRowDTO, v: ViewFilter): boolean {
  */
 export function withStage(r: LeadRowDTO, stage: PipelineStage): LeadRowDTO {
   const next: LeadRowDTO = { ...r, stage, stageSource: "manual" };
-  if (r.followUpReason === "cold" && !isActiveStage(stage)) {
+  if (r.followUpReason === "cold" && !canGoCold(stage)) {
     return { ...next, followUpReason: null, followUpAt: null, due: false };
   }
   return next;
@@ -55,7 +55,7 @@ export function withStage(r: LeadRowDTO, stage: PipelineStage): LeadRowDTO {
 
 /** A next step at `at`. It becomes the reminder unless a handoff or approval outranks it. */
 export function withNextStep(r: LeadRowDTO, text: string | null, at: string, now = new Date()): LeadRowDTO {
-  const next: LeadRowDTO = { ...r, nextStepText: text, nextStepAt: at, stand: text ?? r.stand };
+  const next: LeadRowDTO = { ...r, nextStepText: text, nextStepAt: at, ...(r.nextStepAuto ? { nextStepAuto: false } : {}), stand: text ?? r.stand };
   if (r.followUpReason === "handoff" || r.followUpReason === "approval") return next;
   return { ...next, followUpReason: "reminder", followUpAt: at, snoozedUntil: null, due: new Date(at) <= now };
 }
