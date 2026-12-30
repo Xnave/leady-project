@@ -9,11 +9,12 @@ import type { EditorData } from "@/lib/campaigns/page-data";
 import type { ReplyOutcome } from "@/lib/campaigns/outcomes";
 import type { Audience, ParamSpec, SendWindow } from "@/lib/campaigns/rules";
 import { CAMPAIGN_SEND_GAP_DEFAULT_MS, CAMPAIGN_SEND_GAP_MAX_MS, CAMPAIGN_SEND_GAP_MIN_MS, DEFAULT_SEND_WINDOW } from "@/lib/campaigns/rules";
+import { variableFields } from "@/lib/campaigns/variable-fields";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 import { CampaignActions } from "./CampaignActions";
 import { CampaignConfirm } from "./CampaignConfirm";
 import { CampaignPreview } from "./CampaignPreview";
-import { CampaignReminders, followUpDraft, followUpSteps, hoursOf } from "./CampaignReminders";
+import { CampaignReminders, followUpDraft, followUpSteps, hoursOf, opensTask } from "./CampaignReminders";
 import { CampaignReplies, type RepliesDraft } from "./CampaignReplies";
 import { CampaignSchedule, daysFromWindow, windowFromDays, windowProblem, type DayDraft } from "./CampaignSchedule";
 import { CampaignHead, Note, SectionHead } from "./parts";
@@ -77,7 +78,10 @@ export function CampaignEditor({
     return String(Math.min(CAMPAIGN_SEND_GAP_MAX_MS / 1000, Math.max(CAMPAIGN_SEND_GAP_MIN_MS / 1000, seconds)));
   });
   const [audienceKind, setAudienceKind] = useState<"clients" | "leads">(initialLeads.length ? "leads" : "clients");
-  const [sourceId, setSourceId] = useState(initialClients?.sourceId ?? (data.sources.length === 1 ? data.sources[0].id : "all"));
+  // An older campaign may name every source, or one that was removed. It has to pick one now.
+  const [sourceId, setSourceId] = useState(
+    () => (data.sources.find((s) => s.id === initialClients?.sourceId) ?? (data.sources.length === 1 ? data.sources[0] : null))?.id ?? "",
+  );
   const [params, setParams] = useState<ParamSpec[]>(initial?.params ?? []);
   const [days, setDays] = useState<DayDraft[]>(() => daysFromWindow(initial?.sendWindow ?? DEFAULT_SEND_WINDOW));
   /** Untouched hours stay unset, so the campaign keeps following the default. */
@@ -86,20 +90,17 @@ export function CampaignEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showErrors, setShowErrors] = useState(false);
-  const [dirty, setDirty] = useState(!initial);
+  const [dirty, setDirty] = useState(!initial || (initialClients !== null && initialClients.sourceId !== sourceId));
   const [confirming, setConfirming] = useState("");
   const [toast, setToast] = useState<string | null>(null);
 
   const template = data.templates.find((t) => t.id === templateId);
   const specs = useMemo(() => specsFor(template, params), [template, params]);
-  /** The chosen source, or every source when all are included. None for picked leads. */
-  const sources = useMemo(
-    () => (audienceKind === "clients" ? data.sources.filter((s) => sourceId === "all" || s.id === sourceId) : []),
-    [audienceKind, sourceId, data.sources],
-  );
-  const sourceTags = useMemo(() => [...new Map(sources.flatMap((s) => s.tags).map((t) => [t.key, t])).values()], [sources]);
-  const people = audienceKind === "leads" ? data.leads : sources.flatMap((s) => s.people).slice(0, 5);
-  const reachable = audienceKind === "leads" ? initialLeads.length : sources.reduce((sum, s) => sum + s.reachable, 0);
+  /** None for picked leads, or before one is chosen. */
+  const source = audienceKind === "clients" ? data.sources.find((s) => s.id === sourceId) : undefined;
+  const fields = useMemo(() => variableFields(source), [source]);
+  const people = audienceKind === "leads" ? data.leads : (source?.people ?? []);
+  const reachable = audienceKind === "leads" ? initialLeads.length : (source?.reachable ?? 0);
   const number = (n: number) => n.toLocaleString(lang);
 
   const reminderSteps = followUps.reminders.map((r) => {
@@ -107,15 +108,16 @@ export function CampaignEditor({
     return { template: own, specs: specsFor(own, r.params), hours: hoursOf(r.hours) };
   });
   const steps = [{ template, specs, hours: 0 }, ...reminderSteps];
-  const fieldKeys = sourceTags.map((t) => t.key);
+  const fieldKeys = fields.tags.map((t) => t.key);
   const hoursProblem = windowProblem(days);
   const ready = {
     name: name.trim() !== "",
     template: steps.every((s) => s.template),
+    source: audienceKind === "leads" || Boolean(source),
     values: steps.every((s) => s.specs.every((spec) => !specProblem(spec, fieldKeys))),
     window: !hoursProblem,
   };
-  const checks = ["name", "template", "values", "window"] as const;
+  const checks = ["name", "template", "source", "values", "window"] as const;
   const firstOpen = days.find((d) => d.open);
 
   const touch = () => {
@@ -133,7 +135,8 @@ export function CampaignEditor({
         ? { kind: "leads", leadIds: initialLeads }
         : {
             kind: "clients",
-            sourceId,
+            // Empty only while no source is connected. Such a draft cannot be scheduled.
+            sourceId: sourceId || "all",
             startedYearsAgoMin: null,
             startedYearsAgoMax: null,
             confidence: [],
@@ -286,44 +289,8 @@ export function CampaignEditor({
                     ) : null}
                   </label>
                 </div>
-                {template ? (
-                  <TemplateVariables
-                    key={template.id}
-                    copy={f}
-                    template={template}
-                    specs={specs}
-                    sourceTags={sourceTags}
-                    showErrors={showErrors}
-                    onChange={(next) => (setParams(next), touch())}
-                  />
-                ) : null}
-              </div>
-            </section>
-
-            <section className="cmp-section" aria-labelledby="cmp-follow">
-              <SectionHead icon={<BellRing size={17} aria-hidden="true" />} id="cmp-follow" title={f.followUp} hint={f.followUpHint} />
-              <CampaignReminders
-                copy={f}
-                lang={lang}
-                templates={data.templates}
-                sourceTags={sourceTags}
-                openerParams={specs}
-                showErrors={showErrors}
-                value={followUps}
-                onChange={(next) => (setFollowUps(next), touch())}
-              />
-            </section>
-
-            <section className="cmp-section" aria-labelledby="cmp-replies">
-              <SectionHead icon={<MessagesSquare size={17} aria-hidden="true" />} id="cmp-replies" title={f.replies} hint={f.repliesHint} />
-              <CampaignReplies copy={copy} stages={stages} value={replies} onChange={(next) => (setReplies(next), touch())} />
-            </section>
-
-            <section className="cmp-section" aria-labelledby="cmp-audience">
-              <SectionHead icon={<Users size={17} aria-hidden="true" />} id="cmp-audience" title={f.audience} hint={f.audienceHint} />
-              <div className="card cmp-card">
                 {initialLeads.length ? (
-                  <div className="cmp-choices two" role="radiogroup" aria-labelledby="cmp-audience">
+                  <div className="cmp-choices two" role="radiogroup" aria-label={f.audience}>
                     <label className="cmp-choice">
                       <input type="radio" name="audience" checked={audienceKind === "leads"} onChange={() => (setAudienceKind("leads"), touch())} />
                       <span>
@@ -346,30 +313,62 @@ export function CampaignEditor({
                   <>
                     <label>
                       {f.source}
-                      <select value={sourceId} onChange={(e) => (setSourceId(e.target.value), touch())}>
-                        <option value="all">{f.sourceAll}</option>
+                      <select value={sourceId} required onChange={(e) => (setSourceId(e.target.value), touch())}>
+                        {source ? null : <option value="">{f.sourceChoose}</option>}
                         {data.sources.map((s) => (
                           <option key={s.id} value={s.id}>
                             {fillUi(f.sourceOption, { name: isolate(s.label || s.kind), n: number(s.reachable) })}
                           </option>
                         ))}
                       </select>
-                      {sources.length === 1 ? (
+                      {source ? (
                         <small className="cmp-hint">
-                          {sources[0].updated ? `${fillUi(f.sourceUpdated, { when: sources[0].updated })} · ` : ""}
-                          {sources[0].syncs ? f.sourceSyncs : f.sourceFile}
+                          {source.updated ? `${fillUi(f.sourceUpdated, { when: source.updated })} · ` : ""}
+                          {source.syncs ? f.sourceSyncs : f.sourceFile}
                         </small>
                       ) : null}
                     </label>
-                    <div className="cmp-audience-foot">
-                      <Note icon={<Info size={16} aria-hidden="true" />}>{f.sourceHint}</Note>
-                      <span className="cmp-count">
-                        <Users size={16} aria-hidden="true" /> {fillUi(f.audienceUpTo, { n: number(reachable) })}
-                      </span>
-                    </div>
+                    {source ? (
+                      <div className="cmp-audience-foot">
+                        <Note icon={<Info size={16} aria-hidden="true" />}>{f.sourceHint}</Note>
+                        <span className="cmp-count">
+                          <Users size={16} aria-hidden="true" /> {fillUi(f.audienceUpTo, { n: number(reachable) })}
+                        </span>
+                      </div>
+                    ) : null}
                   </>
                 ) : null}
+                {template ? (
+                  <TemplateVariables
+                    key={template.id}
+                    copy={f}
+                    template={template}
+                    specs={specs}
+                    fields={fields}
+                    showErrors={showErrors}
+                    onChange={(next) => (setParams(next), touch())}
+                  />
+                ) : null}
               </div>
+            </section>
+
+            <section className="cmp-section" aria-labelledby="cmp-follow">
+              <SectionHead icon={<BellRing size={17} aria-hidden="true" />} id="cmp-follow" title={f.followUp} hint={f.followUpHint} />
+              <CampaignReminders
+                copy={f}
+                lang={lang}
+                templates={data.templates}
+                fields={fields}
+                openerParams={specs}
+                showErrors={showErrors}
+                value={followUps}
+                onChange={(next) => (setFollowUps(next), touch())}
+              />
+            </section>
+
+            <section className="cmp-section" aria-labelledby="cmp-replies">
+              <SectionHead icon={<MessagesSquare size={17} aria-hidden="true" />} id="cmp-replies" title={f.replies} hint={f.repliesHint} />
+              <CampaignReplies copy={copy} stages={stages} value={replies} onChange={(next) => (setReplies(next), touch())} />
             </section>
 
             <CampaignSchedule
@@ -390,11 +389,11 @@ export function CampaignEditor({
               lang={lang}
               businessName={data.businessName}
               people={people}
-              searchIn={audienceKind === "clients" ? sourceId : null}
+              searchIn={source?.id ?? null}
               opener={steps[0]}
               openerTime={schedule ? schedule.slice(11, 16) : (firstOpen?.start ?? "")}
               reminders={reminderSteps}
-              taskHours={followUps.reminders.length && followUps.task ? hoursOf(followUps.taskHours) : null}
+              taskHours={opensTask(followUps) ? hoursOf(followUps.taskHours) : null}
             />
             <section className="card cmp-card cmp-ready" aria-labelledby="cmp-ready">
               <h2 id="cmp-ready">{f.ready.title}</h2>
@@ -409,7 +408,7 @@ export function CampaignEditor({
               <dl>
                 <div>
                   <dt>{f.source}</dt>
-                  <dd>{audienceKind === "leads" ? f.audienceLeads : sourceId === "all" ? f.sourceAll : sources[0]?.label || sources[0]?.kind || "-"}</dd>
+                  <dd>{audienceKind === "leads" ? f.audienceLeads : source?.label || source?.kind || "-"}</dd>
                 </div>
                 <div>
                   <dt>{f.ready.recipients}</dt>

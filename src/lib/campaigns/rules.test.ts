@@ -256,7 +256,12 @@ describe("resolveParams", () => {
         ],
         { name: "דנה  לוי", businessName: "ליאור משכנתאות" },
       ),
-    ).toEqual(["דנה", "ליאור משכנתאות", "משכנתא", "דנה  לוי"]);
+    ).toEqual(["דנה", "ליאור משכנתאות", "משכנתא", "דנה לוי"]);
+  });
+
+  it("puts a value with line breaks on one line", () => {
+    const who = { name: "x", businessName: "x", mapped: { notes: "first\r\nsecond\t\tthird     end\n" } };
+    expect(resolveParams([{ source: "mapped", key: "notes", value: "", fallback: "" }], who)).toEqual(["first second third end"]);
   });
 
   it("uses the fallback, and refuses an empty value", () => {

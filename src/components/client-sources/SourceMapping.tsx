@@ -5,9 +5,7 @@ import { useState } from "react";
 import type { CsvColumn } from "@/lib/client-sources/csv";
 import { fillUi, type UiCopy } from "@/lib/ui";
 import type { FieldOption } from "./CsvWizard";
-
-type Pick = { key: string; label: string };
-const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+import { FieldPick, pickProblem, saveColumns, type Pick } from "./FieldPick";
 
 /** Which field each column fills. Collapsed until opened. */
 export function SourceMapping({
@@ -35,19 +33,13 @@ export function SourceMapping({
   const pickOf = (c: CsvColumn) => picks[c.column] ?? initial(c);
   const nameOf = (c: CsvColumn) => standard.get(c.key) ?? c.label;
   const locked = (c: CsvColumn) => c.key === "phone" || c.key === "name" || c.key === identity;
-  const id = (p: Pick) => (p.key === "custom" ? `custom:${norm(p.label)}` : p.key);
   const changed = columns.filter((c) => {
     const [was, now] = [initial(c), pickOf(c)];
     return was.key !== now.key || was.label !== now.label.trim();
   });
   const dropped = columns.filter((c) => !pickOf(c).key);
-  const used = columns.map(pickOf).filter((p) => p.key).map(id);
-  const problem = used.includes("custom:") ? copy.errors.bad_custom_field : new Set(used).size !== used.length ? copy.errors.duplicate_field : "";
-
-  function set(column: string, pick: Pick) {
-    setMessage(null);
-    setPicks((all) => ({ ...all, [column]: pick }));
-  }
+  const problem = pickProblem(columns.map(pickOf), copy.errors);
+  const taken = new Set(columns.map((c) => pickOf(c).key));
 
   async function save() {
     setBusy(true);
@@ -56,28 +48,12 @@ export function SourceMapping({
       const p = pickOf(c);
       return p.key ? [{ column: c.column, key: p.key, label: p.key === "custom" ? p.label.trim() : "" }] : [];
     });
-    const res = await fetch(`/api/client-sources/${encodeURIComponent(sourceId)}/mapping`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ columns: body }),
-    }).catch(() => null);
+    const failed = await saveColumns(copy, sourceId, body, fillUi);
     setBusy(false);
-    if (res?.ok) {
-      setPicks({});
-      setMessage({ ok: true, text: t.saved });
-      router.refresh();
-      return;
-    }
-    const { error, detail } = ((await res?.json().catch(() => null)) ?? {}) as { error?: string; detail?: string[] };
-    const text =
-      error === "field_in_use"
-        ? fillUi(t.fieldInUse, { names: (detail ?? []).join(", ") })
-        : error === "column_locked"
-          ? t.columnLocked
-          : error === "busy"
-            ? copy.clients.errors.busy
-            : (copy.errors[error as keyof typeof copy.errors] ?? copy.errors.failed);
-    setMessage({ ok: false, text });
+    setMessage({ ok: !failed, text: failed || t.saved });
+    if (failed) return;
+    setPicks({});
+    router.refresh();
   }
 
   return (
@@ -95,53 +71,34 @@ export function SourceMapping({
             </tr>
           </thead>
           <tbody>
-            {columns.map((c) => {
-              const pick = pickOf(c);
-              return (
-                <tr key={c.column}>
-                  <td>
-                    <bdi>{c.column}</bdi>
-                  </td>
-                  <td>
-                    {locked(c) ? (
-                      <>
-                        <bdi>{nameOf(c)}</bdi> <span className="muted">· {c.key === identity ? t.lockedIdentity : t.locked}</span>
-                      </>
-                    ) : (
-                      <div className="source-field-pick">
-                        <select
-                          value={pick.key}
-                          disabled={busy}
-                          aria-label={`${copy.colField}: ${c.column}`}
-                          onChange={(e) =>
-                            set(c.column, { key: e.target.value, label: e.target.value === "custom" ? initial(c).label || c.column.slice(0, 80) : "" })
-                          }
-                        >
-                          <option value="">{copy.notUsed}</option>
-                          {fields.map((f) => (
-                            <option key={f.key} value={f.key} disabled={columns.some((o) => o !== c && pickOf(o).key === f.key)}>
-                              {f.label}
-                            </option>
-                          ))}
-                          <option value="custom">{copy.customField}</option>
-                        </select>
-                        {pick.key === "custom" ? (
-                          <input
-                            value={pick.label}
-                            maxLength={80}
-                            dir="auto"
-                            disabled={busy}
-                            placeholder={copy.customName}
-                            aria-label={`${copy.customName}: ${c.column}`}
-                            onChange={(e) => set(c.column, { key: "custom", label: e.target.value })}
-                          />
-                        ) : null}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
+            {columns.map((c) => (
+              <tr key={c.column}>
+                <td>
+                  <bdi>{c.column}</bdi>
+                </td>
+                <td>
+                  {locked(c) ? (
+                    <>
+                      <bdi>{nameOf(c)}</bdi> <span className="muted">· {c.key === identity ? t.lockedIdentity : t.locked}</span>
+                    </>
+                  ) : (
+                    <FieldPick
+                      copy={copy}
+                      column={c.column}
+                      pick={pickOf(c)}
+                      fields={fields}
+                      taken={taken}
+                      customLabel={initial(c).label || c.column.slice(0, 80)}
+                      disabled={busy}
+                      onChange={(pick) => {
+                        setMessage(null);
+                        setPicks((all) => ({ ...all, [c.column]: pick }));
+                      }}
+                    />
+                  )}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>

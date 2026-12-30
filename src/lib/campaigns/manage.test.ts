@@ -69,6 +69,8 @@ vi.mock("@/lib/db", () => {
   };
   const clientSource = {
     count: async ({ where }: { where: { id: string; tenantId: string } }) => (where.tenantId === "t1" && where.id === "src-1" ? 1 : 0),
+    findMany: async ({ where }: { where: { id?: string; tenantId: string } }) =>
+      where.tenantId === "t1" && (!where.id || where.id === "src-1") ? [{ kind: "smartnpv", config: {} }] : [],
   };
   const whatsAppTemplate = {
     findFirst: async ({ where }: { where: { id: string; tenantId: string } }) =>
@@ -282,6 +284,27 @@ describe("updateCampaign audience", () => {
     expect(await updateCampaign("t1", "c1", { ...base, audience: { ...clients, sourceId: "other" } })).toEqual({ error: "invalid" });
     campaignRow.status = "draft";
     expect(await updateCampaign("t1", "c1", { ...base, audience: { ...clients, sourceId: "all" } })).toEqual({ ok: true });
+  });
+});
+
+describe("updateCampaign source fields", () => {
+  const clients = { kind: "clients", sourceId: "src-1", startedYearsAgoMin: null, startedYearsAgoMax: null, confidence: [], includeNoStartedAt: true };
+  const field = (key: string, fallback = "") => ({ source: "mapped", value: "", fallback, key });
+  const save = (over: Record<string, unknown>) => {
+    campaignRow.status = "draft";
+    return updateCampaign("t1", "c1", { ...draftBody, audience: clients, ...over });
+  };
+
+  it("refuses a field the source does not have, unless there is text to use instead", async () => {
+    expect(await save({ params: [field("transaction_bank")] })).toEqual({ ok: true });
+    expect(await save({ params: [field("city")] })).toEqual({ error: "unknown_field" });
+    expect(await save({ params: [field("city", "here")] })).toEqual({ ok: true });
+    expect(await save({ params: [field("transaction_bank")], audience: draftBody.audience })).toEqual({ error: "unknown_field" });
+  });
+
+  it("checks the reminders too", async () => {
+    const reminder = { templateId: "tpl2", delayMs: 3600_000, onSilence: "send", params: [field("city")] };
+    expect(await save({ followUps: [reminder] })).toEqual({ error: "unknown_field" });
   });
 });
 

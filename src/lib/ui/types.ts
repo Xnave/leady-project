@@ -872,6 +872,31 @@ export type UiCopy = {
         /** "{names}" */
         fieldInUse: string;
       };
+      /** Matching the fields of a connected CRM. */
+      crmMapping: {
+        intro: string;
+        load: string;
+        loading: string;
+        loadHint: string;
+        /** "{detail}" */
+        loadFailed: string;
+        search: string;
+        colColumn: string;
+        colSamples: string;
+        colFilled: string;
+        colType: string;
+        /** "{n}" "{total}" */
+        filledOf: string;
+        types: Record<"text" | "date" | "number" | "flag", string>;
+        /** "{n}" */
+        sensitive: string;
+        sensitiveHint: string;
+        hidden: string;
+        empty: string;
+        /** "{fields}" */
+        dropWarning: string;
+        saved: string;
+      };
       clients: {
         title: string;
         all: string;
@@ -1500,14 +1525,22 @@ export type UiCopy = {
         /** "{n}" */
         variableN: string;
         sourceFields: string;
+        personFields: string;
+        otherValues: string;
+        /** "{label}" "{n}" "{total}" */
+        fieldOption: string;
+        /** "{n}" "{total}" */
+        peopleMissing: string;
+        onlyName: string;
+        matchFields: string;
+        fieldsNeedSource: string;
         mappedGone: string;
         valueMissing: string;
         followChoices: { title: string; detail: string }[];
         reminderNames: string[];
         reminderMessage: string;
-        followNote: { none: string; /** "{wait}" */ task: string; stop: string };
+        followNote: { none: string; /** "{wait}" */ task: string; /** "{wait}", with no reminder. */ taskOnly: string; stop: string };
         repliesHint: string;
-        audienceHint: string;
         /** "{name}" "{n}" */
         sourceOption: string;
         /** "{when}" */
@@ -1528,7 +1561,7 @@ export type UiCopy = {
         /** "{wait}" */
         previewAfter: string;
         previewTask: string;
-        ready: { title: string; name: string; template: string; values: string; window: string; recipients: string; reminders: string; note: string };
+        ready: { title: string; name: string; template: string; source: string; values: string; window: string; recipients: string; reminders: string; note: string };
         scheduleSend: string;
         saveChanges: string;
         name: string;
@@ -1541,6 +1574,7 @@ export type UiCopy = {
         reminderAfterPrevious: string;
         followUpTask: string;
         followUpTaskAfter: string;
+        followUpTaskAfterOpener: string;
         replies: string;
         agentReplies: string;
         agentRepliesOff: string;
@@ -1560,7 +1594,9 @@ export type UiCopy = {
         leadsPicked: string;
         noClientSource: string;
         source: string;
+        /** Only on campaigns saved before a source had to be chosen. */
         sourceAll: string;
+        sourceChoose: string;
         sourceHint: string;
         paramSources: Record<"first_name" | "full_name" | "borrower_first_name" | "business_name" | "text" | "mapped", string>;
         paramValue: string;
@@ -1694,6 +1730,7 @@ export type UiCopy = {
         | "template_not_found"
         | "template_not_approved"
         | "params_mismatch"
+        | "unknown_field"
         | "not_found"
         | "not_draft"
         | "declaration_required"

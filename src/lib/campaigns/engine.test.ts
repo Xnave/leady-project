@@ -423,6 +423,18 @@ describe("two reminders", () => {
     ];
   }
 
+  it("opens one task after a silent opener when the campaign has no reminders", async () => {
+    seedReminders();
+    db.campaign[0].followUps = [{ templateId: null, delayMs: 48 * HOUR, onSilence: "escalate" }];
+    db.campaignSend[0].sentAt = later(-47);
+    expect(await prepareCampaignRun("t1", "c1", NOW)).toEqual({ go: false, reason: "waiting_follow_up" });
+    expect(db.campaignSend[0].escalatedAt).toBeNull();
+    expect(db.campaign[0]).toMatchObject({ status: "scheduled", waitReason: "waiting_follow_up" });
+    await prepareCampaignRun("t1", "c1", later(1));
+    expect(db.campaignSend[0].escalatedAt).toEqual(later(1));
+    expect(sendWhatsAppTemplate).not.toHaveBeenCalled();
+  });
+
   it("sends each reminder once with its own template and variables, and saves both to the conversation", async () => {
     seedReminders();
     await sendCampaignChunk("t1", "c1", 10, NOW);

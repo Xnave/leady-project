@@ -9,7 +9,7 @@ import { Bubble, CampaignHead, SectionHead, WhatsAppTag } from "@/components/cam
 import { absTime, relTime } from "@/components/crm/format";
 import { parseAudience, parseParamSpecs } from "@/lib/campaigns/engine";
 import { campaignSendWindow } from "@/lib/campaigns/rules";
-import { waitText, windowSummary } from "@/lib/campaigns/display";
+import { silenceNote, waitText, windowSummary } from "@/lib/campaigns/display";
 import { campaignDetail, campaignMessages } from "@/lib/campaigns/manage";
 import { campaignPageAccess, editorData } from "@/lib/campaigns/page-data";
 import { outcomeText, parseReplyOutcomes } from "@/lib/campaigns/outcomes";
@@ -80,7 +80,7 @@ export default async function CampaignPage({
   const sample = reachable.find((r) => r.status === "sent") ?? reachable[0] ?? null;
   const [sources, counts, messages] = await Promise.all([
     audience?.kind === "clients" ? prisma.clientSource.findMany({ where: { tenantId }, select: { id: true, label: true, kind: true } }) : [],
-    audience?.kind === "clients" ? contactCounts(tenantId) : new Map<string, number>(),
+    audience?.kind === "clients" ? contactCounts(tenantId) : new Map<string, { reachable: number; named: number }>(),
     campaignMessages(c, sample),
   ]);
   const number = (n: number) => n.toLocaleString(lang);
@@ -89,7 +89,7 @@ export default async function CampaignPage({
     if (audience?.kind !== "clients") return { name: run.form.audienceLeads, size: fillUi(run.form.leadsPicked, { n: number(audience?.leadIds.length ?? 0) }) };
     const all = !audience.sourceId || audience.sourceId === "all";
     const one = sources.find((s) => s.id === audience.sourceId);
-    const people = all ? [...counts.values()].reduce((a, b) => a + b, 0) : (counts.get(audience.sourceId ?? "") ?? 0);
+    const people = all ? [...counts.values()].reduce((sum, c) => sum + c.reachable, 0) : (counts.get(audience.sourceId ?? "")?.reachable ?? 0);
     return { name: all ? run.form.sourceAll : one?.label || one?.kind || "-", size: fillUi(d.people, { n: number(people) }) };
   })();
   const total = m.sent + m.queued + m.sending + m.failed + m.skipped + m.unknown;
@@ -169,11 +169,7 @@ export default async function CampaignPage({
                 </span>
               ))}
               <small>
-                {!messages.reminders.length
-                  ? run.form.followNote.none
-                  : messages.taskAfterMs == null
-                    ? run.form.followNote.stop
-                    : fillUi(run.form.followNote.task, { wait: waitText(Math.round(messages.taskAfterMs / 3_600_000), lang) })}
+                {silenceNote(run.form.followNote, messages.reminders.length, messages.taskAfterMs == null ? null : Math.round(messages.taskAfterMs / 3_600_000), lang)}
               </small>
             </div>
           </li>

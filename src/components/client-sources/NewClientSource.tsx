@@ -36,7 +36,7 @@ export function NewClientSource({
         connectors={connectors}
         initialKind={kind}
         onSaved={(source) => {
-          router.push(`/client-sources/${encodeURIComponent(source.id)}`);
+          router.push(`/client-sources/${encodeURIComponent(source.id)}?match=1`);
           router.refresh();
         }}
         onCancel={() => setKind("")}

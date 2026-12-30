@@ -14,7 +14,7 @@ import { syncRunning } from "./sync";
 const BATCH = 500;
 
 export const mappingSchema = z.object({
-  columns: z.array(z.object({ column: z.string().min(1).max(100), key: z.string().max(60), label: z.string().max(80).default("") })).max(100),
+  columns: z.array(z.object({ column: z.string().min(1).max(100), key: z.string().max(60), label: z.string().max(80).default(""), type: z.enum(["text", "date", "number", "flag"]).optional() })).max(100),
 });
 
 export type MappingError = "not_found" | "busy" | "bad_mapping" | "column_locked" | "field_in_use";
@@ -47,7 +47,7 @@ export function moveValues(values: Record<string, unknown>, moved: Map<string, s
 }
 
 /** Names of campaigns whose messages use one of these fields. */
-async function campaignsUsingFields(tx: Prisma.TransactionClient, tenantId: string, sourceId: string, keys: Set<string>): Promise<string[]> {
+export async function campaignsUsingFields(tx: Prisma.TransactionClient, tenantId: string, sourceId: string, keys: Set<string>): Promise<string[]> {
   const rows = await tx.campaign.findMany({
     where: { tenantId, status: { not: "canceled" } },
     select: { name: true, status: true, audience: true, params: true, followUps: true },

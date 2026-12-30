@@ -63,6 +63,8 @@ export function createFakeConnector(
     sessionTtlSeconds: 60,
     fieldCatalog: FAKE_FIELDS,
     archivedField: "archived",
+    builtIn: { name: ["name"], phone: ["phone"] },
+    clientRow: ({ fields, raw }) => ({ ...fields, ...raw }),
     async authenticate(credentials) {
       opts.onAuthenticate?.();
       if (credentials.token === "wrong") throw new ConnectorAuthError();

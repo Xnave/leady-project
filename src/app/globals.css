@@ -6332,6 +6332,14 @@ a.source-count[aria-current] { border-color: var(--accent-bright); background: v
 .source-drop > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .source-drop > .source-drop-change { margin-inline-start: auto; color: var(--accent); font-size: var(--fs-sm); flex: none; }
 .source-cell { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.crm-fields-bar input[type="search"] { flex: 0 1 240px; min-width: 0; }
+.table-wrap:has(> .source-mapping) { max-height: min(460px, 60vh); overflow: auto; }
+.source-mapping.crm select { min-width: 110px; }
+.table-wrap .source-mapping.crm td:first-child, .table-wrap .source-mapping.crm td[colspan] { max-width: 240px; white-space: normal; overflow-wrap: anywhere; }
+.source-mapping.crm .source-cell { max-width: 180px; }
+.crm-fields-bar + p { margin-top: 6px; }
+.crm-sensitive { margin-block: 14px; }
+.crm-sensitive > summary { cursor: pointer; font-weight: 600; font-size: var(--fs-sm); }
 .source-field-pick { display: flex; flex-direction: column; gap: 6px; min-width: 150px; }
 .source-check { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; cursor: pointer; }
 .source-check input { width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; flex: none; }
@@ -6741,6 +6749,9 @@ button.rules-chip:hover { border-color: var(--accent-bright); background: var(--
 .cmp-map.marked { border-color: var(--accent); background: var(--accent-soft); }
 .cmp-map.bad { border-color: var(--danger); }
 .cmp-map > label { flex: 1 1 150px; min-width: 0; }
+.cmp-map > label:has(> select) { flex: 2 1 230px; }
+.cmp-map select { text-overflow: ellipsis; }
+.cmp-map-note { flex: 1 1 100%; }
 .cmp-map-name { flex: 0 0 84px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: var(--fs-2xs); color: var(--muted); }
 
 /* Choice cards. The radio is drawn by the browser. */

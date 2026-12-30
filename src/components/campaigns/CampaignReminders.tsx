@@ -2,10 +2,11 @@
 
 import { Clock3 } from "lucide-react";
 import { useRef } from "react";
-import { specProblem, waitText } from "@/lib/campaigns/display";
-import type { EditorTemplate, MappedTag } from "@/lib/campaigns/page-data";
+import { silenceNote, specProblem, waitText } from "@/lib/campaigns/display";
+import type { EditorTemplate } from "@/lib/campaigns/page-data";
 import { MAX_REMINDERS, parseFollowUps, type FollowUpStep, type ParamSpec } from "@/lib/campaigns/rules";
-import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
+import type { VariableFields } from "@/lib/campaigns/variable-fields";
+import type { UiCopy, UiLang } from "@/lib/ui";
 import { Note } from "./parts";
 import { Switch } from "./Switch";
 import { specsFor, TemplateVariables, variableCount } from "./TemplateVariables";
@@ -16,7 +17,13 @@ const MAX_HOURS = 24 * 30;
 const DEFAULT_HOURS = "48";
 
 type ReminderDraft = { templateId: string; hours: string; params: ParamSpec[] };
-export type FollowUpDraft = { reminders: ReminderDraft[]; task: boolean; taskHours: string };
+/** `task` is null until someone sets the switch. */
+export type FollowUpDraft = { reminders: ReminderDraft[]; task: boolean | null; taskHours: string };
+
+/** Unless someone chose, a task follows reminders but not a single message, which could open one per recipient. */
+export function opensTask(draft: FollowUpDraft): boolean {
+  return draft.task ?? draft.reminders.length > 0;
+}
 
 /** `openerParams` fills reminders saved before each one had its own variables. */
 export function followUpDraft(raw: unknown, openerParams: ParamSpec[]): FollowUpDraft {
@@ -27,8 +34,8 @@ export function followUpDraft(raw: unknown, openerParams: ParamSpec[]): FollowUp
     reminders: steps.flatMap((step) =>
       step.onSilence === "send" && step.templateId ? [{ templateId: step.templateId, hours: hours(step), params: step.params ?? openerParams }] : [],
     ),
-    // On by default. A saved campaign keeps what it has.
-    task: steps.length === 0 || Boolean(task),
+    // A saved campaign keeps what it has.
+    task: steps.length ? Boolean(task) : null,
     taskHours: task ? hours(task) : DEFAULT_HOURS,
   };
 }
@@ -43,9 +50,7 @@ function delayMs(hours: string): number {
   return hoursOf(hours) * HOUR_MS;
 }
 
-/** The task follows a reminder. A campaign with no reminder is a single send. */
 export function followUpSteps(draft: FollowUpDraft, templates: EditorTemplate[]): FollowUpStep[] {
-  if (!draft.reminders.length) return [];
   return [
     ...draft.reminders.map((r) => ({
       templateId: r.templateId,
@@ -56,7 +61,7 @@ export function followUpSteps(draft: FollowUpDraft, templates: EditorTemplate[])
         r.params,
       ),
     })),
-    ...(draft.task ? [{ templateId: null, delayMs: delayMs(draft.taskHours), onSilence: "escalate" as const }] : []),
+    ...(opensTask(draft) ? [{ templateId: null, delayMs: delayMs(draft.taskHours), onSilence: "escalate" as const }] : []),
   ];
 }
 
@@ -64,7 +69,7 @@ export function CampaignReminders({
   copy: f,
   lang,
   templates,
-  sourceTags,
+  fields,
   openerParams,
   showErrors,
   value,
@@ -73,13 +78,14 @@ export function CampaignReminders({
   copy: FormCopy;
   lang: UiLang;
   templates: EditorTemplate[];
-  sourceTags: MappedTag[];
+  fields: VariableFields;
   openerParams: ParamSpec[];
   showErrors: boolean;
   value: FollowUpDraft;
   onChange: (next: FollowUpDraft) => void;
 }) {
   const { reminders } = value;
+  const task = opensTask(value);
   // Choosing fewer reminders and then more again brings back what was filled in.
   const removed = useRef<ReminderDraft[]>([]);
 
@@ -111,7 +117,7 @@ export function CampaignReminders({
       {reminders.map((reminder, index) => {
         const template = templates.find((t) => t.id === reminder.templateId);
         const specs = specsFor(template, reminder.params);
-        const bad = showErrors && specs.some((s) => specProblem(s, sourceTags.map((t) => t.key)));
+        const bad = showErrors && specs.some((s) => specProblem(s, fields.tags.map((t) => t.key)));
         return (
           <section key={index} className="cmp-sub" aria-label={f.reminderNames[index]}>
             <h3>{f.reminderNames[index]}</h3>
@@ -145,7 +151,7 @@ export function CampaignReminders({
                   copy={f}
                   template={template}
                   specs={specs}
-                  sourceTags={sourceTags}
+                  fields={fields}
                   showErrors={showErrors}
                   onChange={(params) => setReminder(index, { params })}
                 />
@@ -155,19 +161,22 @@ export function CampaignReminders({
         );
       })}
 
-      {reminders.length ? (
-        <section className="cmp-sub">
-          <Switch checked={value.task} onChange={(task) => onChange({ ...value, task })} label={f.followUpTask} />
-          {value.task ? (
-            <div className="cmp-fields">
-              <HoursField label={f.followUpTaskAfter} lang={lang} value={value.taskHours} onChange={(taskHours) => onChange({ ...value, taskHours })} />
-            </div>
-          ) : null}
-        </section>
-      ) : null}
+      <section className="cmp-sub">
+        <Switch checked={task} onChange={(next) => onChange({ ...value, task: next })} label={f.followUpTask} />
+        {task ? (
+          <div className="cmp-fields">
+            <HoursField
+              label={reminders.length ? f.followUpTaskAfter : f.followUpTaskAfterOpener}
+              lang={lang}
+              value={value.taskHours}
+              onChange={(taskHours) => onChange({ ...value, taskHours })}
+            />
+          </div>
+        ) : null}
+      </section>
 
       <Note icon={<Clock3 size={16} aria-hidden="true" />}>
-        {!reminders.length ? f.followNote.none : value.task ? fillUi(f.followNote.task, { wait: waitText(hoursOf(value.taskHours), lang) }) : f.followNote.stop}
+        {silenceNote(f.followNote, reminders.length, task ? hoursOf(value.taskHours) : null, lang)}
       </Note>
     </div>
   );

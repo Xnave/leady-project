@@ -1,16 +1,18 @@
 "use client";
 
 import { CircleAlert, Eye } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
-import { messageWithExamples, specProblem } from "@/lib/campaigns/display";
-import type { EditorTemplate, MappedTag } from "@/lib/campaigns/page-data";
+import { isolate, messageWithExamples, specProblem } from "@/lib/campaigns/display";
+import type { EditorTemplate } from "@/lib/campaigns/page-data";
 import { PARAM_SOURCES, type ParamSpec } from "@/lib/campaigns/rules";
+import { missingCount, type VariableFields } from "@/lib/campaigns/variable-fields";
 import { fillUi, type UiCopy } from "@/lib/ui";
 import { WhatsAppTag } from "./parts";
 
 type FormCopy = UiCopy["campaigns"]["run"]["form"];
 type Builtin = Exclude<(typeof PARAM_SOURCES)[number], "mapped">;
-const BUILTIN: Builtin[] = ["first_name", "full_name", "borrower_first_name", "business_name", "text"];
+const OTHER: Builtin[] = ["business_name", "text"];
 const FIELD = "field:";
 
 /** One mapping per variable of the template. New variables start as the first name, then the business name. */
@@ -30,20 +32,27 @@ export function TemplateVariables({
   copy: f,
   template,
   specs,
-  sourceTags,
+  fields,
   showErrors,
   onChange,
 }: {
   copy: FormCopy;
   template: EditorTemplate;
   specs: ParamSpec[];
-  /** Fields of the chosen client source. */
-  sourceTags: MappedTag[];
+  /** What the chosen audience has. */
+  fields: VariableFields;
   showErrors: boolean;
   onChange: (specs: ParamSpec[]) => void;
 }) {
   const [marked, setMarked] = useState<number | null>(null);
-  const fieldKeys = sourceTags.map((t) => t.key);
+  const fieldKeys = fields.tags.map((t) => t.key);
+  const { source } = fields;
+  const groupName = source ? `${f.sourceFields} · ${isolate(source.name)}` : f.personFields;
+
+  /** "City (93 of 101)". No numbers for people picked by hand. */
+  function option(label: string, filled: number): string {
+    return fields.total ? fillUi(f.fieldOption, { label: isolate(label), n: filled, total: fields.total }) : label;
+  }
 
   function setSpec(index: number, patch: Partial<ParamSpec>) {
     onChange(specs.map((spec, i) => (i === index ? { ...spec, ...patch } : spec)));
@@ -51,7 +60,7 @@ export function TemplateVariables({
 
   function token(spec: ParamSpec | undefined): string {
     if (!spec) return "";
-    if (spec.source === "mapped") return sourceTags.find((t) => t.key === spec.key)?.label ?? f.mappedGone;
+    if (spec.source === "mapped") return fields.tags.find((t) => t.key === spec.key)?.label ?? f.mappedGone;
     return f.paramSources[spec.source];
   }
 
@@ -100,6 +109,7 @@ export function TemplateVariables({
             const name = fillUi(f.variableN, { n: i + 1 });
             const gone = spec.source === "mapped" && !fieldKeys.includes(spec.key);
             const bad = showErrors && specProblem(spec, fieldKeys);
+            const missing = missingCount(spec, fields);
             return (
               <div key={i} className={`cmp-map${marked === i ? " marked" : ""}${bad ? " bad" : ""}`}>
                 <div className="cmp-map-name">
@@ -116,21 +126,24 @@ export function TemplateVariables({
                       setSpec(i, v.startsWith(FIELD) ? { source: "mapped", key: v.slice(FIELD.length) } : { source: v as Builtin, key: "" });
                     }}
                   >
-                    {BUILTIN.map((source) => (
-                      <option key={source} value={source}>
-                        {f.paramSources[source]}
-                      </option>
-                    ))}
                     {gone ? <option value={`${FIELD}${spec.key}`}>{f.mappedGone}</option> : null}
-                    {sourceTags.length ? (
-                      <optgroup label={f.sourceFields}>
-                        {sourceTags.map((tag) => (
-                          <option key={tag.key} value={`${FIELD}${tag.key}`}>
-                            {tag.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ) : null}
+                    <optgroup label={groupName}>
+                      <option value="full_name">{option(f.paramSources.full_name, fields.named)}</option>
+                      <option value="first_name">{option(f.paramSources.first_name, fields.named)}</option>
+                      {fields.borrower || spec.source === "borrower_first_name" ? <option value="borrower_first_name">{f.paramSources.borrower_first_name}</option> : null}
+                      {fields.tags.map((tag) => (
+                        <option key={tag.key} value={`${FIELD}${tag.key}`}>
+                          {option(tag.label, tag.filled)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={f.otherValues}>
+                      {OTHER.map((other) => (
+                        <option key={other} value={other}>
+                          {f.paramSources[other]}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </label>
                 {spec.source === "text" ? (
@@ -145,9 +158,20 @@ export function TemplateVariables({
                     <input value={spec.fallback} maxLength={200} aria-invalid={bad} onChange={(e) => setSpec(i, { fallback: e.target.value })} />
                   </label>
                 ) : null}
+                {missing > 0 ? <p className="cmp-hint cmp-map-note">{fillUi(f.peopleMissing, { n: missing, total: fields.total })}</p> : null}
               </div>
             );
           })}
+          {!source ? (
+            <p className="cmp-hint">{f.fieldsNeedSource}</p>
+          ) : !fields.tags.length ? (
+            <p className="cmp-hint">
+              {f.onlyName}{" "}
+              <Link href={`/client-sources/${encodeURIComponent(source.id)}?match=1#mapping`} target="_blank">
+                {f.matchFields}
+              </Link>
+            </p>
+          ) : null}
           {showErrors && specs.some((s) => specProblem(s, fieldKeys)) ? (
             <p className="cmp-error">
               <CircleAlert size={14} aria-hidden="true" /> {f.valueMissing}

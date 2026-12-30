@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
 import { logError } from "@/lib/logging";
+import { copiedKeys, savedColumns } from "./crm-columns";
 import { CSV_KIND, parseCsvConfig } from "./csv";
 import { activateSyncedVersion, markVersionSynced, versionToSync } from "./csv-store";
 import { NO_DECISIONS, parseDecisions, type Decisions } from "./owner-changes";
@@ -12,6 +13,7 @@ import {
   addCounts,
   credentialSecrets,
   emptyCounts,
+  fetchPage,
   runSync,
   safeErrorMessage,
   syncPage,
@@ -19,7 +21,7 @@ import {
   type SyncCounts,
   type SyncStore,
 } from "./sync";
-import type { AnyClientConnector, BaseSourceConfig } from "./types";
+import type { AnyClientConnector, BaseSourceConfig, ClientRecord } from "./types";
 
 /**
  * Prisma side of client sources. Every query is scoped by tenantId. Credentials
@@ -222,9 +224,12 @@ export async function saveClientSource(
   if (input.id && !existing) return { error: "not_found" };
   if ((!existing || !existing.credentialsEnc) && credentialsEnc === undefined) return { error: "credentials_required" };
 
+  // The matching is saved only on the source page. The form's copy may be older.
+  const { columns: _form, ...settings } = config as BaseSourceConfig & { columns?: unknown };
+  const columns = savedColumns(existing?.config);
   const data = {
     label: (input.label ?? existing?.label ?? "").trim().slice(0, 80),
-    config: config as unknown as Prisma.InputJsonValue,
+    config: { ...settings, ...(columns ? { columns } : {}) } as unknown as Prisma.InputJsonValue,
     ...(credentialsEnc !== undefined ? { credentialsEnc, status: "idle", lastError: "" } : {}),
   };
   const row = existing
@@ -425,6 +430,7 @@ export async function syncSourcePage(
   const loaded = await loadForSync(tenantId, sourceId);
   const isCsv = loaded.row.kind === CSV_KIND;
   const store = prismaSyncStore(tenantId, sourceId);
+  const columns = isCsv ? null : savedColumns(loaded.config);
   try {
     const page = await syncPage({
       key: sourceId,
@@ -434,6 +440,7 @@ export async function syncSourcePage(
       store: ownerSyncStore(tenantId, sourceId, store, {
         csv: loaded.version ? { versionNumber: loaded.version.number } : null,
         decisions: loaded.version?.decisions ?? NO_DECISIONS,
+        matched: columns ? { keys: columns.map((c) => c.key), copies: copiedKeys(loaded.connector.fieldCatalog, columns) } : undefined,
         derive: (row) => deriveClient(loaded.connector, loaded.config, row),
       }),
       cursor,
@@ -528,5 +535,22 @@ export async function testClientSource(tenantId: string, sourceId: string): Prom
     return { ok: true, counts: result.counts, fieldKeys: result.fieldKeys, morePages: !result.complete };
   } catch (err) {
     return { ok: false, error: safeErrorMessage(err, credentialSecrets(loaded.credentials)) };
+  }
+}
+
+/** The first clients the CRM returns, whatever their date. Nothing is written. */
+export async function readFirstPage(tenantId: string, sourceId: string): Promise<{ clients: ClientRecord[] } | { error: string }> {
+  let loaded: LoadedSource;
+  try {
+    loaded = await loadForSync(tenantId, sourceId);
+  } catch (err) {
+    return { error: safeErrorMessage(err, []) };
+  }
+  const { connector, credentials, config } = loaded;
+  try {
+    return { clients: (await fetchPage({ key: sourceId, connector, credentials, config, cursor: null, updatedSince: null, syncSince: null })).clients };
+  } catch (err) {
+    logError("client_sources.read_fields_failed", err, { tenantId, sourceId, operation: "read fields" });
+    return { error: safeErrorMessage(err, credentialSecrets(credentials)) };
   }
 }

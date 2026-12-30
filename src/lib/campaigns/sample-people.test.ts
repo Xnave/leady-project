@@ -50,6 +50,6 @@ it("scopes picked leads and counts to the tenant", async () => {
   await sampleLeads("t1", ["l1"]);
   expect(db.lead.findMany.mock.calls[0][0].where).toEqual({ tenantId: "t1", id: { in: ["l1"] } });
   expect(await sampleLeads("t1", [])).toEqual([]);
-  expect(await contactCounts("t1")).toEqual(new Map([["s1", 4]]));
+  expect(await contactCounts("t1")).toEqual(new Map([["s1", { reachable: 4, named: 4 }]]));
   expect(db.contact.groupBy.mock.calls[0][0].where.tenantId).toBe("t1");
 });

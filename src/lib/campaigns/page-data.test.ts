@@ -12,8 +12,8 @@ it("offers a CSV source's own mapped columns as template tags, and never the pho
       { column: "Track", key: customFieldKey("מסלול"), label: "מסלול" },
     ],
   });
-  const tags = mappedTags({ kind: "csv", config }, "he");
-  expect(tags.find((t) => t.key === customFieldKey("מסלול"))?.label).toBe("מסלול");
+  const tags = mappedTags({ kind: "csv", config }, "he", new Map([[customFieldKey("מסלול"), 7]]));
+  expect(tags.find((t) => t.key === customFieldKey("מסלול"))).toMatchObject({ label: "מסלול", filled: 7 });
   expect(tags.map((t) => t.key)).not.toContain("phone");
-  expect(mappedTags({ kind: "csv", config: null }, "he")).toEqual([]);
+  expect(mappedTags({ kind: "csv", config: null }, "he", new Map())).toEqual([]);
 });

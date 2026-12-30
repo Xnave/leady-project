@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeClientPhone } from "@/lib/client-sources/phone";
+import { messageReader } from "@/lib/client-sources/message-fields";
 import { getConnector } from "@/lib/client-sources/registry";
 import { isProductionRuntime } from "@/lib/dev-auth-bypass";
 import { leadDisplayName } from "@/lib/leads";
@@ -61,7 +62,7 @@ export type Recipient = {
   contactId: string | null;
   leadId: string | null;
   archived: boolean;
-  /** CRM mapped payload, when this recipient is a contact. Leads have none. */
+  /** Values a message can use, when this recipient is a contact. Leads have none. */
   mapped?: unknown;
 };
 
@@ -113,7 +114,7 @@ async function contactDetails(tenantId: string, ids: string[]) {
   const load = (batch: string[]) =>
     prisma.contact.findMany({
       where: { tenantId, id: { in: batch } },
-      select: { id: true, phone: true, phoneStatus: true, name: true, leadId: true, mapped: true, source: { select: { kind: true } } },
+      select: { id: true, phone: true, phoneStatus: true, name: true, leadId: true, sourceId: true, mapped: true, source: { select: { kind: true } } },
     });
   const byId = new Map<string, Awaited<ReturnType<typeof load>>[number]>();
   for (let i = 0; i < ids.length; i += 5_000) {
@@ -160,6 +161,7 @@ export async function resolveAudience(
     // Over the cap, confirm refuses. A later refresh keeps the first page.
     if (fresh.length > AUDIENCE_CAP && overflow === "refuse") return "audience_too_large";
     const contacts = await contactDetails(tenantId, fresh.slice(0, AUDIENCE_CAP).map((c) => c.id));
+    const read = await messageReader(tenantId);
     for (const c of contacts) {
       const field = getConnector(c.source.kind)?.archivedField;
       const mapped = (c.mapped ?? {}) as Record<string, unknown>;
@@ -170,7 +172,7 @@ export async function resolveAudience(
         contactId: c.id,
         leadId: c.leadId,
         archived: field ? isArchivedValue(mapped[field]) : false,
-        mapped,
+        mapped: read(c.sourceId, mapped),
       });
     }
   } else {
@@ -352,11 +354,14 @@ async function paramWhoBySend(
   const contactIds = [...new Set(rows.flatMap((r) => (r.contactId ? [r.contactId] : [])))];
   const leadIds = [...new Set(rows.flatMap((r) => (r.leadId ? [r.leadId] : [])))];
   if (contactIds.length) {
-    const contacts = await prisma.contact.findMany({
-      where: { tenantId, id: { in: contactIds } },
-      select: { id: true, name: true, mapped: true },
-    });
-    for (const c of contacts) out.set(`c:${c.id}`, { name: c.name, mapped: c.mapped });
+    const [contacts, read] = await Promise.all([
+      prisma.contact.findMany({
+        where: { tenantId, id: { in: contactIds } },
+        select: { id: true, name: true, sourceId: true, mapped: true },
+      }),
+      messageReader(tenantId),
+    ]);
+    for (const c of contacts) out.set(`c:${c.id}`, { name: c.name, mapped: read(c.sourceId, c.mapped) });
   }
   if (leadIds.length) {
     const leads = await prisma.lead.findMany({
@@ -501,15 +506,15 @@ export async function fillAudienceMessage(
 ): Promise<{ text: string } | { error: "bad_audience" | "audience_too_large" | "not_found" | "missing_param" }> {
   const textOf = campaign.template.text || campaign.template.body || "";
   const specs = parseParamSpecs(paramsOverride !== undefined ? paramsOverride : campaign.params);
-  const biz = await businessName(campaign.tenantId);
+  const [biz, read] = await Promise.all([businessName(campaign.tenantId), messageReader(campaign.tenantId)]);
 
   if (who.contactId) {
     const contact = await prisma.contact.findFirst({
       where: { id: who.contactId, tenantId: campaign.tenantId },
-      select: { name: true, mapped: true },
+      select: { name: true, sourceId: true, mapped: true },
     });
     if (contact) {
-      const values = resolveParams(specs, paramWho({ name: contact.name, mapped: contact.mapped }, biz));
+      const values = resolveParams(specs, paramWho({ name: contact.name, mapped: read(contact.sourceId, contact.mapped) }, biz));
       if (!values) return { error: "missing_param" };
       return { text: previewText(textOf, values) };
     }
@@ -540,9 +545,9 @@ export async function fillAudienceMessage(
   if (send?.contactId) {
     const contact = await prisma.contact.findFirst({
       where: { id: send.contactId, tenantId: campaign.tenantId },
-      select: { name: true, mapped: true },
+      select: { name: true, sourceId: true, mapped: true },
     });
-    const values = resolveParams(specs, paramWho({ name: contact?.name || send.name, mapped: contact?.mapped }, biz));
+    const values = resolveParams(specs, paramWho({ name: contact?.name || send.name, mapped: contact ? read(contact.sourceId, contact.mapped) : undefined }, biz));
     if (!values) return { error: "missing_param" };
     return { text: previewText(textOf, values) };
   }

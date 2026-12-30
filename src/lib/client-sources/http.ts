@@ -98,6 +98,13 @@ export function createHttpConnector(opts: { fetchImpl?: typeof fetch } = {}): Cl
     sessionTtlSeconds: 300,
     fieldCatalog: HTTP_FIELDS,
     archivedField: "archived",
+    builtIn: { name: ["name"], phone: ["phone"] },
+
+    // Fields may sit in `fields` or next to the name. What the CRM sent wins over what is stored.
+    clientRow({ fields, raw = {} }) {
+      const { externalId: _id, phone: _phone, name: _name, updatedAt: _updated, raw: _raw, fields: nested, ...top } = raw;
+      return { ...top, ...fields, ...(nested && typeof nested === "object" && !Array.isArray(nested) ? nested : {}) };
+    },
 
     async authenticate(credentials) {
       const parsed = credentialsSchema.safeParse(credentials);

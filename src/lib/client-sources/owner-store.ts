@@ -1,7 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { changeFor } from "./csv-delta";
-import { asObject, keepOwnerEdits, removedOutcome, type Decisions } from "./owner-changes";
+import { withoutKeys } from "./crm-columns";
+import { asObject, keepOwnerEdits, removedOutcome, sameValue, type Decisions } from "./owner-changes";
 import type { ContactUpsert, SyncStore } from "./sync";
 import type { StartedAt } from "./types";
 
@@ -19,6 +20,8 @@ export function ownerSyncStore(
     csv: { versionNumber: number } | null;
     /** Answers given before this sync. A question with no answer waits on the source page. */
     decisions: Decisions;
+    /** Fields matched on a CRM source: what `fillMissing` may add, and which of them are copies. */
+    matched?: { keys: string[]; copies: Set<string> };
     derive: (row: ContactUpsert) => { startedAt: StartedAt; fields: Record<string, unknown> };
   },
 ): SyncStore {
@@ -70,7 +73,9 @@ export function ownerSyncStore(
         }
 
         if (before.removedAt) {
-          const outcome = removedOutcome(row, before, opts.decisions.readd[row.externalId]);
+          // Matching another field is not news about a removed client, so copies are left out.
+          const said = opts.matched ? { ...row, mapped: withoutKeys(row.mapped, opts.matched.copies) } : row;
+          const outcome = removedOutcome(said, before, opts.decisions.readd[row.externalId]);
           if (outcome.kind === "readd") {
             readded += 1;
             write.push({
@@ -130,6 +135,28 @@ export function ownerSyncStore(
       if (small.length) await prisma.$transaction(small);
       const written = write.length ? await base.upsertContacts(write) : { created: 0, updated: 0 };
       return { created: written.created + readded, updated: written.updated - readded, unchanged };
+    },
+
+    async fillMissing(rows) {
+      const keys = opts.matched?.keys ?? [];
+      if (!keys.length) return 0;
+      const stored = await prisma.contact.findMany({
+        where: { ...mine, removedAt: null, externalId: { in: rows.map((r) => r.externalId) } },
+        select: { id: true, externalId: true, mapped: true, edits: true },
+      });
+      const byId = new Map(rows.map((r) => [r.externalId, r]));
+      const syncedAt = new Date();
+      const writes = stored.flatMap((s) => {
+        const mapped = asObject(s.mapped);
+        const edits = asObject(s.edits);
+        const theirs = byId.get(s.externalId)?.mapped ?? {};
+        const missing = keys.filter((k) => !(k in edits) && sameValue(mapped[k], "") && !sameValue(theirs[k], ""));
+        if (!missing.length) return [];
+        const next = { ...mapped, ...Object.fromEntries(missing.map((k) => [k, theirs[k]])) };
+        return [prisma.contact.updateMany({ where: { id: s.id, ...mine }, data: { mapped: json(next), syncedAt } })];
+      });
+      if (writes.length) await prisma.$transaction(writes);
+      return writes.length;
     },
 
     async markSeen(externalIds) {

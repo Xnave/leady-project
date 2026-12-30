@@ -1,5 +1,5 @@
 /** Pure text and layout helpers for the campaign screens. */
-import type { UiLang } from "@/lib/ui";
+import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 import { resolveParam, type ParamSpec, type ParamWho, type SendWindow } from "./rules";
 
 export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
@@ -16,6 +16,17 @@ export function waitText(hours: number, lang: UiLang): string {
   // Hebrew says "an hour", not "1 hour".
   if (lang === "he" && (hours === 1 || hours === 24)) return days ? "יום" : "שעה";
   return new Intl.NumberFormat(lang, { style: "unit", unit: days ? "day" : "hour", unitDisplay: "long" }).format(days ? hours / 24 : hours);
+}
+
+/** What happens to someone who never replies. `taskHours` is null when no task opens. */
+export function silenceNote(
+  notes: UiCopy["campaigns"]["run"]["form"]["followNote"],
+  reminders: number,
+  taskHours: number | null,
+  lang: UiLang,
+): string {
+  if (taskHours == null) return reminders ? notes.stop : notes.none;
+  return fillUi(reminders ? notes.task : notes.taskOnly, { wait: waitText(taskHours, lang) });
 }
 
 /** "Sunday–Thursday 09:00–20:00, Friday 09:00–13:00, Saturday closed". */

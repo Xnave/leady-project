@@ -152,6 +152,12 @@ export function createSmartNpvConnector(opts: { fetchImpl?: typeof fetch; sleep?
     sessionTtlSeconds: null,
     fieldCatalog: SMARTNPV_FIELDS,
     archivedField: "archive",
+    builtIn: { name: ["firstname_1", "lastname_1"], phone: ["phone_1"] },
+
+    // A client stored without its row still has the catalog fields.
+    clientRow({ fields, raw }) {
+      return { ...Object.fromEntries(RAW_KEYS.filter((key) => key in fields).map((key) => [key, fields[key]])), ...raw };
+    },
 
     async authenticate(credentials) {
       const parsed = credentialsSchema.safeParse(credentials);

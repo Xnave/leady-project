@@ -28,6 +28,12 @@ function writeFlag(config: string, key: string, value: boolean): string {
   return JSON.stringify(parsed, null, 2);
 }
 
+/** The matching has its own section on the source page, so it is not edited here. */
+function withoutMatching(config: unknown): string {
+  const { columns: _columns, ...rest } = (config ?? {}) as Record<string, unknown>;
+  return JSON.stringify(rest, null, 2);
+}
+
 /** Connect a CRM with credentials, or change one that is already connected. */
 export function SourceForm({
   apiBase,
@@ -54,7 +60,7 @@ export function SourceForm({
   const connector = connectors.find((c) => c.kind === kind);
   const [label, setLabel] = useState(existing?.label ?? "");
   const [credentials, setCredentials] = useState<Record<string, string>>({});
-  const [config, setConfig] = useState(existing ? JSON.stringify(existing.config, null, 2) : (connector?.defaultConfig ?? "{}"));
+  const [config, setConfig] = useState(existing ? withoutMatching(existing.config) : (connector?.defaultConfig ?? "{}"));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 

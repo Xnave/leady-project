@@ -95,6 +95,13 @@ export type ClientConnector<Credentials = unknown, Session = unknown, Config ext
   /** Throw SessionExpiredError and the sync re-authenticates once and retries. */
   fetchClients(session: Session, config: Config, opts: FetchClientsOptions): Promise<ClientPage>;
   fieldCatalog: ClientFieldDef[];
+  /**
+   * One client's fields as the CRM sent them, for matching on the source page. `fields` are
+   * the ones from `fetchClients`, or a stored client's. A source without it has no such matching.
+   */
+  clientRow?(client: { fields: Record<string, unknown>; raw?: Record<string, unknown> }): Record<string, unknown>;
+  /** Response fields that fill the name and the phone. */
+  builtIn?: { name: string[]; phone: string[] };
   /** Field that marks an archived client file; campaigns skip those. */
   archivedField?: string;
   /** Derived values computed from a client's raw fields. */

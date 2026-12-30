@@ -4,7 +4,7 @@ import { formatPhoneDisplay } from "@/lib/leads";
 import { CSV_KIND, csvFieldCatalog, parseCsvConfig } from "./csv";
 import { describeConflict, type ClientConflict, type RemovedClient } from "./csv-store";
 import { asObject } from "./owner-changes";
-import { sourceFields } from "./registry";
+import { ownerFields } from "./registry";
 import type { ClientFieldDef, Localized } from "./types";
 
 /**
@@ -79,7 +79,7 @@ export type TableSource = {
 
 /** Mapped fields shown as columns. Phone and name have their own. */
 export function tableFields(source: Pick<TableSource, "kind" | "config">): ClientFieldDef[] {
-  const fields = sourceFields(source).filter((f) => !f.phoneKey && f.key !== "phone" && f.key !== "name");
+  const fields = ownerFields(source).filter((f) => !f.phoneKey && f.key !== "phone" && f.key !== "name");
   return source.kind === CSV_KIND ? fields : fields.filter((f) => f.listColumn || f.agentVisible);
 }
 
@@ -259,7 +259,7 @@ const BUILT_IN: [string, Localized][] = [
 ];
 
 export function fieldLabels(source: Pick<TableSource, "kind" | "config">): Map<string, Localized> {
-  const fields = source.kind === CSV_KIND ? csvFieldCatalog(parseCsvConfig(source.config)) : sourceFields(source);
+  const fields = source.kind === CSV_KIND ? csvFieldCatalog(parseCsvConfig(source.config)) : ownerFields(source);
   return new Map([...BUILT_IN, ...fields.map((f): [string, Localized] => [f.key, f.label])]);
 }
 

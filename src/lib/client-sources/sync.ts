@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
+import { matchedValues } from "./crm-columns";
 import { normalizeClientPhone } from "./phone";
 import {
   ConnectorAuthError,
   SessionExpiredError,
   type AnyClientConnector,
   type BaseSourceConfig,
+  type ClientPage,
   type ClientRecord,
   type StartedAt,
 } from "./types";
@@ -59,6 +61,8 @@ export type SyncStore = {
   existingExternalIds(externalIds: string[]): Promise<Set<string>>;
   /** Stored phoneStatus by external id (for freeze repair of invalid/missing phones). */
   phoneStatusByExternalId(externalIds: string[]): Promise<Map<string, string>>;
+  /** Add matched fields that these stored clients do not have yet. Nothing they have changes. Returns how many were written. */
+  fillMissing?(rows: ContactUpsert[]): Promise<number>;
   /** These stored clients were in the source, whether or not this sync writes them. */
   markSeen?(externalIds: string[]): Promise<void>;
 };
@@ -151,7 +155,8 @@ export function prepareContacts(
     if (phone.status === "missing") counts.noPhone += 1;
     if (phone.status === "invalid") counts.invalidPhone += 1;
     const derived = connector.derive(record, config, now);
-    const mapped = { ...record.fields, ...derived.fields };
+    const fields = { ...record.fields, ...derived.fields };
+    const mapped = Object.fromEntries(Object.entries({ ...fields, ...matchedValues(connector, config, record) }).filter(([, v]) => v !== undefined));
     const row: ContactUpsert = {
       externalId: record.externalId,
       phone: phone.phone,
@@ -164,7 +169,7 @@ export function prepareContacts(
       leadId: null,
       skipped: isSkipped(record, config),
     };
-    (!row.skipped && isKept(mapped, derived.startedAt, config, now) ? rows : onlyIfStored).push(row);
+    (!row.skipped && isKept(fields, derived.startedAt, config, now) ? rows : onlyIfStored).push(row);
   }
   return { rows, onlyIfStored, counts };
 }
@@ -217,8 +222,10 @@ export type SyncPageInput = {
 
 export type SyncPageResult = { counts: SyncCounts; nextCursor: string | null; fieldKeys: string[] };
 
-/** One page: fetch, prepare, link leads by phone, upsert. A durable step can wrap exactly this. */
-export async function syncPage(input: SyncPageInput): Promise<SyncPageResult> {
+/** One page from the CRM, logging in again once if the session is no longer good. */
+export async function fetchPage(
+  input: Pick<SyncPageInput, "key" | "connector" | "credentials" | "config" | "cursor" | "updatedSince" | "syncSince" | "sessions">,
+): Promise<ClientPage> {
   const sessions = input.sessions ?? sharedSessionCache;
   const fetchOnce = async () => {
     const session = await sessions.get(input.key, input.connector, input.credentials, input.config);
@@ -228,16 +235,19 @@ export async function syncPage(input: SyncPageInput): Promise<SyncPageResult> {
       syncSince: input.syncSince ?? null,
     });
   };
-  let page;
   try {
-    page = await fetchOnce();
+    return await fetchOnce();
   } catch (err) {
     // A rejected key looks like an auth error, not an expiry; both drop the session and retry once.
     if (!(err instanceof SessionExpiredError) && !(err instanceof ConnectorAuthError)) throw err;
     sessions.drop(input.key);
-    page = await fetchOnce();
+    return fetchOnce();
   }
+}
 
+/** One page: fetch, prepare, link leads by phone, upsert. A durable step can wrap exactly this. */
+export async function syncPage(input: SyncPageInput): Promise<SyncPageResult> {
+  const page = await fetchPage(input);
   const prepared = prepareContacts(input.connector, input.config, page.clients, input.now);
   const { counts } = prepared;
   const rows = prepared.rows;
@@ -267,6 +277,7 @@ export async function syncPage(input: SyncPageInput): Promise<SyncPageResult> {
     }
   }
 
+  let filled = 0;
   if (!input.dryRun && input.config.freezeAfterFirstSync && rows.length) {
     const ids = rows.map((row) => row.externalId);
     const known = await input.store.existingExternalIds(ids);
@@ -275,15 +286,19 @@ export async function syncPage(input: SyncPageInput): Promise<SyncPageResult> {
     const fresh = rows.filter(
       (row) => !known.has(row.externalId) || (statuses.get(row.externalId) !== "ok" && row.phoneStatus === "ok"),
     );
-    counts.skipped += rows.length - fresh.length;
+    // A field matched after the first sync is missing from the snapshot. A full sync adds it.
+    const frozen = rows.filter((row) => !fresh.includes(row));
+    filled = input.updatedSince === null && frozen.length ? ((await input.store.fillMissing?.(frozen)) ?? 0) : 0;
+    counts.skipped += frozen.length - filled;
     rows.length = 0;
     rows.push(...fresh);
   }
-  counts.synced = rows.length;
+  counts.synced = rows.length + filled;
+  counts.updated = filled;
   if (!input.dryRun && rows.length) {
     const written = await input.store.upsertContacts(rows);
     counts.created = written.created;
-    counts.updated = written.updated;
+    counts.updated += written.updated;
     counts.unchanged = written.unchanged ?? 0;
   }
   return { counts, nextCursor: page.nextCursor, fieldKeys };

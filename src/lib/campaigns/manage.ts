@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { messageFields } from "@/lib/client-sources/message-fields";
 import { normalizeClientPhone } from "@/lib/client-sources/phone";
 import { prisma } from "@/lib/db";
 import { uiCopy, type UiLang } from "@/lib/ui";
@@ -79,6 +80,7 @@ export type CampaignError =
   | "template_not_found"
   | "template_not_approved"
   | "params_mismatch"
+  | "unknown_field"
   | "not_found"
   | "not_draft"
   | "declaration_required"
@@ -112,6 +114,21 @@ async function checkTemplate(tenantId: string, input: CampaignInput): Promise<Ca
     if ((step.params ?? input.params).length !== expectedParamCount(follow.body)) return "params_mismatch";
   }
   return null;
+}
+
+/** A field the audience's sources do not have would skip everyone, unless there is text to use instead. */
+async function checkFields(tenantId: string, input: CampaignInput): Promise<CampaignError | null> {
+  const specs = [...input.params, ...parseFollowUps(input.followUps).flatMap((s) => s.params ?? [])];
+  const needed = specs.filter((s) => s.source === "mapped" && !s.fallback.trim()).map((s) => s.key);
+  if (!needed.length) return null;
+  if (input.audience.kind !== "clients") return "unknown_field";
+  const { sourceId } = input.audience;
+  const sources = await prisma.clientSource.findMany({
+    where: { tenantId, ...(sourceId && sourceId !== "all" ? { id: sourceId } : {}) },
+    select: { kind: true, config: true },
+  });
+  const known = new Set(sources.flatMap((s) => messageFields(s).map((f) => f.key)));
+  return needed.every((key) => known.has(key)) ? null : "unknown_field";
 }
 
 /** A specific source must belong to this tenant. "all" and a frozen audience do not name one. */
@@ -162,6 +179,8 @@ export async function createCampaign(
   if (bad) return { error: bad };
   const badAudience = await checkAudience(tenantId, parsed.data);
   if (badAudience) return { error: badAudience };
+  const badField = await checkFields(tenantId, parsed.data);
+  if (badField) return { error: badField };
   const row = await prisma.campaign.create({ data: { tenantId, createdBy: actor.actorLabel, ...data(parsed.data) } });
   return { id: row.id };
 }
@@ -185,6 +204,8 @@ export async function updateCampaign(
   if (bad) return { error: bad };
   const badAudience = await checkAudience(tenantId, parsed.data);
   if (badAudience) return { error: badAudience };
+  const badField = await checkFields(tenantId, parsed.data);
+  if (badField) return { error: badField };
 
   const invalidate = Boolean(current.materializedAt) && audienceChanged(current, parsed.data);
   if (!invalidate) {

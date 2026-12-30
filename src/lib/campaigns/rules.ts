@@ -366,8 +366,11 @@ export function resolveParam(spec: ParamInput, who: ParamWho): { value: string; 
   else if (spec.source === "business_name") v = who.businessName.trim();
   else if (spec.source === "mapped") v = mappedValue(who.mapped, spec.key ?? "");
   else v = (spec.value ?? "").trim();
-  if (v) return { value: v.slice(0, 200), fallback: false };
-  const fallback = (spec.fallback ?? "").trim().slice(0, 200);
+  // WhatsApp refuses a value with a line break, a tab or a run of spaces.
+  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 200);
+  v = oneLine(v);
+  if (v) return { value: v, fallback: false };
+  const fallback = oneLine(spec.fallback ?? "");
   return { value: fallback, fallback: fallback !== "" };
 }
 

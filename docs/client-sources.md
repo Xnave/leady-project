@@ -15,7 +15,9 @@ Client campaigns PR 2 (ClickUp `z8rp3ff7x5`). A tenant's **own CRM** is synced i
 | Inngest | `client-source-sync` (event `client-sources/sync.requested`, one step per page, one run per source) and `client-sources-hourly` (`0 * * * *`, same minute as the digest) in `src/inngest/functions.ts`. See [scheduled-jobs.md](scheduled-jobs.md). |
 | CSV files | `csv-parse.ts` (reading), `csv.ts` (mapping, connector), `csv-delta.ts` (what changed), `csv-store.ts` (versions, preview, apply). See [CSV files](#csv-files). |
 | Hand edits | `owner-changes.ts` (rules, pure), `owner-store.ts` (applies them in a sync), `client-edit.ts` (edit, remove, restore, answers), `mapping.ts` (change a CSV mapping), `clients-table.ts` (table, filters, counts). See [Hand edits and removals](#hand-edits-and-removals). |
-| Tenant screens | `/client-sources` (list), `/client-sources/new` (choose a type, then the CSV wizard or the CRM form), `/client-sources/[id]` (open questions, counts, mapping, clients table, versions, campaigns, actions; `?upload=1` adds a CSV version). Owners/admins. Nav: מקורות לקוחות. Multiple sources per tenant are allowed, including several of the same connector kind. |
+| CRM field matching | `crm-columns.ts` (rules, pure), `crm-mapping.ts` (list, save, fill stored clients). See [Matching CRM fields](#matching-crm-fields). |
+| Fields in messages | `message-fields.ts` (which fields a campaign can use and how a value reads). See [Fields in campaign messages](#fields-in-campaign-messages). |
+| Tenant screens | `/client-sources` (list), `/client-sources/new` (choose a type, then the CSV wizard or the CRM form), `/client-sources/[id]` (open questions, counts, mapping, clients table, versions, campaigns, actions; `?upload=1` adds a CSV version, `?match=1` opens the matching section). Owners/admins. Nav: מקורות לקוחות. Multiple sources per tenant are allowed, including several of the same connector kind. |
 | Admin screen | `/admin/client-sources/[tenantId]` (one screen for CRM sources, no CSV upload; link on each tenant row in `/admin`) |
 | Clients tab | Not here: `/clients` is the documents screen and lists document files only ([documents.md](documents.md#clients-screen)). Contacts are a campaign audience. |
 
@@ -23,7 +25,7 @@ A tenant may connect more than one CRM (e.g. two HTTP sources, or Smart NPV plus
 
 ## Adding a CRM
 
-Write a connector (`kind`, `credentialsSchema`, `credentialFields`, `parseConfig`, `authenticate`, `fetchClients`, `fieldCatalog`, `derive`) and add it to `CONNECTORS` in `registry.ts`. `Contact.mapped` is what readers use. `Contact.raw` is the CRM row when `storeRaw` is on. Mark phone keys with `phoneKey`. Test it with a fake `fetch`, like `smartnpv.test.ts`.
+Write a connector (`kind`, `credentialsSchema`, `credentialFields`, `parseConfig`, `authenticate`, `fetchClients`, `fieldCatalog`, `derive`) and add it to `CONNECTORS` in `registry.ts`. `Contact.mapped` is what readers use. `Contact.raw` is the CRM row when `storeRaw` is on. Mark phone keys with `phoneKey`. Add `clientRow` (one client as a flat row of what the CRM sent) and `builtIn` (the fields that become the name and phone) so managers can match its fields. Test it with a fake `fetch`, like `smartnpv.test.ts`.
 
 ## CSV files
 
@@ -38,6 +40,21 @@ Kind `csv`. No credentials. An upload goes `POST /api/client-sources/csv/preview
 - **Campaigns:** a finished version wakes campaigns that follow this source, including ones waiting on a reminder. The hourly job skips CSV sources.
 
 - **Changing the mapping later:** `PUT /api/client-sources/[sourceId]/mapping`. A column can move to another field, get a new name, or stop being used, and every stored client moves with it. Phone, name and the identity stay. A column that was never mapped needs a new upload, because its values were not stored. A field used in a campaign's messages is refused (`field_in_use`) until the campaign changes.
+
+## Matching CRM fields
+
+HTTP and Smart NPV sources have the same matching section as a CSV. A manager picks which CRM fields become columns in the clients table and variables in campaigns. The choice is saved as `columns` in `ClientSource.config`. Until the first save, a source uses its connector's default fields, so nothing changes.
+
+- **What is listed:** `GET /api/client-sources/[sourceId]/fields` reads up to 2,000 stored clients. `POST` also reads one page from the CRM and saves no clients. Lists and nested objects are not offered.
+- **Sensitive fields** (`isSensitive`, by name) are listed apart. Their values are not sent to the screen.
+- **Keys:** a field in the connector's catalog keeps its own key even when renamed, because documents and the start date read it. Any other field gets a standard key or a key made from its name, the same as in a CSV.
+- **Saving** (`PUT .../mapping`) fills stored clients from the CRM data we kept (`mapped`, `raw`). Values already saved and hand edits stay. A key used in a campaign is refused (`field_in_use`).
+- **Frozen sources:** a full sync adds only the missing matched fields to stored clients. This covers the clients the CRM returns, which means from `syncSince`. Clients stored without `raw` stay empty until then.
+- **Editing the connection** keeps the matching. The connection form cannot change it.
+
+## Fields in campaign messages
+
+The variable list, the preview and the send all read `message-fields.ts`. It offers every matched field except phone and yes/no fields. Names have their own variables. Dates read `DD/MM/YYYY` and line breaks become spaces. Codes, such as the Smart NPV bank, are sent as the CRM stores them. Saving a campaign with a field its source does not have is refused (`unknown_field`) unless there is fallback text.
 
 ## Hand edits and removals
 

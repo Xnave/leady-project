@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CrmMapping } from "@/components/client-sources/CrmMapping";
 import { PendingReviews } from "@/components/client-sources/PendingReviews";
 import { SourceActions } from "@/components/client-sources/SourceActions";
 import { SourceClients } from "@/components/client-sources/SourceClients";
@@ -22,9 +23,12 @@ import {
   type ClientStatus,
 } from "@/lib/client-sources/clients-table";
 import { crmConnectorOptions } from "@/lib/client-sources/connector-options";
+import { CRM_STANDARD_FIELDS, crmColumns } from "@/lib/client-sources/crm-columns";
 import { CSV_KIND, CSV_STANDARD_FIELDS, csvFieldCatalog, parseCsvConfig } from "@/lib/client-sources/csv";
 import { listCsvVersions } from "@/lib/client-sources/csv-store";
+import { getConnector } from "@/lib/client-sources/registry";
 import { getClientSource } from "@/lib/client-sources/store";
+import type { ClientFieldDef } from "@/lib/client-sources/types";
 import { getUiLang } from "@/lib/cookies";
 import { requireTenantRoleForPage } from "@/lib/tenant-role";
 import { fillUi, uiCopy } from "@/lib/ui";
@@ -56,6 +60,8 @@ export default async function ClientSourcePage({
   const n = (value: number | undefined) => (value ?? 0).toLocaleString(lang);
 
   const config = source.kind === CSV_KIND ? parseCsvConfig(source.config) : null;
+  const connector = config ? null : getConnector(source.kind);
+  const knownNames: Record<string, string> = Object.fromEntries((connector?.fieldCatalog ?? []).map((f: ClientFieldDef) => [f.key, f.label[lang]]));
   const labels = new Map((config ? csvFieldCatalog(config) : []).map((f) => [f.key, f.label[lang]]));
 
   if (config && query.upload === "1") {
@@ -170,6 +176,23 @@ export default async function ClientSourcePage({
           columns={config.columns}
           identity={config.identity}
           fields={CSV_STANDARD_FIELDS.map((f) => ({ key: f.key, label: f.label[lang] }))}
+        />
+      ) : connector?.clientRow ? (
+        <CrmMapping
+          copy={t}
+          sourceId={id}
+          columns={crmColumns(connector.fieldCatalog, source.config).map((m) =>
+            CRM_STANDARD_FIELDS.some((f) => f.key === m.key)
+              ? { ...m, label: "" }
+              : { ...m, key: "custom", label: m.label || knownNames[m.column] || m.column },
+          )}
+          fields={CRM_STANDARD_FIELDS.map((f) => ({ key: f.key, label: f.label[lang] }))}
+          builtIn={[
+            { columns: connector.builtIn?.name ?? [], label: c.nameLabel },
+            { columns: connector.builtIn?.phone ?? [], label: c.phoneLabel },
+          ]}
+          knownNames={knownNames}
+          startOpen={query.match === "1"}
         />
       ) : null}
 
