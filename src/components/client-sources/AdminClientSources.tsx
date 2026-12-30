@@ -1,46 +1,19 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { absTime } from "@/components/crm/format";
+import type { ConnectorOption } from "@/lib/client-sources/connector-options";
 import type { PublicClientSource } from "@/lib/client-sources/store";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
+import { SourceForm } from "./SourceForm";
+import { STAT_KEYS } from "./stat-keys";
 
 type Copy = UiCopy["clientSources"];
 
-export type ConnectorOption = {
-  kind: string;
-  label: string;
-  credentialFields: { key: string; label: string; secret: boolean }[];
-  defaultConfig: string;
-};
-
-type TestResult =
+export type TestResult =
   | { ok: true; counts: { synced: number; noPhone: number; invalidPhone: number; skipped: number }; fieldKeys: string[]; morePages: boolean }
   | { ok: false; error: string };
-
-const STAT_KEYS = ["synced", "created", "updated", "skipped", "outOfScope", "noPhone", "invalidPhone", "duplicatePhone", "linkedLeads"] as const;
-
-function readFlag(config: string, key: string, fallback: boolean): boolean {
-  try {
-    const parsed = JSON.parse(config) as Record<string, unknown>;
-    return typeof parsed[key] === "boolean" ? parsed[key] : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeFlag(config: string, key: string, value: boolean): string {
-  let parsed: Record<string, unknown> = {};
-  try {
-    const current = JSON.parse(config) as unknown;
-    if (current && typeof current === "object" && !Array.isArray(current)) parsed = { ...(current as Record<string, unknown>) };
-  } catch {
-    parsed = {};
-  }
-  parsed[key] = value;
-  return JSON.stringify(parsed, null, 2);
-}
 
 export function AdminClientSources({
   apiBase,
@@ -67,34 +40,19 @@ export function AdminClientSources({
   const [sources, setSources] = useState(initial);
   const [editId, setEditId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [kind, setKind] = useState(connectors[0]?.kind ?? "");
-  const connector = connectors.find((c) => c.kind === kind);
   const existing = editId ? sources.find((s) => s.id === editId) : undefined;
-  const [label, setLabel] = useState("");
-  const [credentials, setCredentials] = useState<Record<string, string>>({});
-  const [config, setConfig] = useState(connector?.defaultConfig ?? "{}");
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [tests, setTests] = useState<Record<string, TestResult>>({});
 
   function openCreate() {
-    const next = connectors[0]?.kind ?? "";
-    const conn = connectors.find((c) => c.kind === next);
     setEditId(null);
-    setKind(next);
-    setLabel("");
-    setCredentials({});
-    setConfig(conn?.defaultConfig ?? "{}");
     setMessage(null);
     setEditing(true);
   }
 
   function openEdit(source: PublicClientSource) {
     setEditId(source.id);
-    setKind(source.kind);
-    setLabel(source.label);
-    setCredentials({});
-    setConfig(JSON.stringify(source.config, null, 2));
     setMessage(null);
     setEditing(true);
   }
@@ -105,55 +63,16 @@ export function AdminClientSources({
     setMessage(null);
   }
 
-  function pickKind(next: string) {
-    if (editId) return;
-    const conn = connectors.find((c) => c.kind === next);
-    setKind(next);
-    setLabel("");
-    setCredentials({});
-    setConfig(conn?.defaultConfig ?? "{}");
-    setMessage(null);
-  }
-
   async function refresh() {
     const res = await fetch(apiBase);
     const data = (await res.json().catch(() => ({}))) as { sources?: PublicClientSource[] };
     if (data.sources) setSources(data.sources);
   }
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    let parsedConfig: unknown = {};
-    try {
-      parsedConfig = config.trim() ? JSON.parse(config) : {};
-    } catch {
-      setMessage({ ok: false, text: a.errors.bad_json });
-      return;
-    }
-    setBusy("save");
-    setMessage(null);
-    try {
-      const res = await fetch(apiBase, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: editId ?? undefined, kind, label, credentials, config: parsedConfig }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { source?: PublicClientSource; error?: string; detail?: string };
-      if (!res.ok || !data.source) {
-        const key = (data.error ?? "failed") as keyof Copy["admin"]["errors"];
-        const text = a.errors[key] ?? a.errors.failed;
-        setMessage({ ok: false, text: data.detail ? `${text} ${data.detail}` : text });
-        return;
-      }
-      setCredentials({});
-      setMessage({ ok: true, text: a.saved });
-      closeForm();
-      await refresh();
-    } catch {
-      setMessage({ ok: false, text: a.errors.failed });
-    } finally {
-      setBusy(null);
-    }
+  async function onSaved() {
+    closeForm();
+    setMessage({ ok: true, text: a.saved });
+    await refresh();
   }
 
   async function runTest(sourceId: string) {
@@ -223,71 +142,16 @@ export function AdminClientSources({
       {message && !editing ? <p className={message.ok ? "muted" : "client-source-error"}>{message.text}</p> : null}
 
       {editing ? (
-        <form className="card stack" onSubmit={(e) => void save(e)}>
-          <h2>{existing ? `${a.edit} · ${existing.label || existing.kindLabel[lang]}` : a.connect}</h2>
-          <label>
-            {a.kind}
-            <select value={kind} onChange={(e) => pickKind(e.target.value)} disabled={Boolean(editId)}>
-              {connectors.map((c) => (
-                <option key={c.kind} value={c.kind}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {a.label}
-            <input value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} />
-          </label>
-          <p className="muted">{a.labelHint}</p>
-          <fieldset>
-            <legend>{a.credentials}</legend>
-            {connector?.credentialFields.map((f) => (
-              <label key={f.key}>
-                {f.label}
-                <input
-                  type={f.secret ? "password" : "text"}
-                  autoComplete="off"
-                  dir="ltr"
-                  value={credentials[f.key] ?? ""}
-                  required={!existing || !existing.hasCredentials}
-                  onChange={(e) => setCredentials((c) => ({ ...c, [f.key]: e.target.value }))}
-                />
-              </label>
-            ))}
-            {existing?.hasCredentials ? <p className="muted">{a.keepCredentials}</p> : null}
-          </fieldset>
-          <label className="chip-toggle">
-            <input
-              type="checkbox"
-              checked={readFlag(config, "storeRaw", true)}
-              onChange={(e) => setConfig(writeFlag(config, "storeRaw", e.target.checked))}
-            />
-            {a.storeRaw}
-          </label>
-          <label className="chip-toggle">
-            <input
-              type="checkbox"
-              checked={readFlag(config, "freezeAfterFirstSync", kind === "smartnpv")}
-              onChange={(e) => setConfig(writeFlag(config, "freezeAfterFirstSync", e.target.checked))}
-            />
-            {a.freezeAfterFirstSync}
-          </label>
-          <label>
-            {a.config}
-            <textarea rows={12} dir="ltr" className="mono" value={config} onChange={(e) => setConfig(e.target.value)} />
-          </label>
-          <p className="muted">{a.configHint}</p>
-          {message ? <p className={message.ok ? "muted" : "client-source-error"}>{message.text}</p> : null}
-          <div className="field-form-actions">
-            <button type="submit" className="btn" disabled={busy !== null || !connector} aria-busy={busy === "save"}>
-              {busy === "save" ? a.saving : a.save}
-            </button>
-            <button type="button" className="btn-ghost" disabled={busy !== null} onClick={closeForm}>
-              {a.cancel}
-            </button>
-          </div>
-        </form>
+        <SourceForm
+          key={editId ?? "new"}
+          apiBase={apiBase}
+          copy={a}
+          lang={lang}
+          connectors={connectors}
+          existing={existing}
+          onSaved={() => void onSaved()}
+          onCancel={closeForm}
+        />
       ) : null}
 
       {!editing && sources.length === 0 ? (
@@ -378,10 +242,10 @@ export function AdminClientSources({
                     <td>{s.contactCount}</td>
                     <td className="muted">{s.lastSyncAt ? absTime(s.lastSyncAt, lang) : a.never}</td>
                     <td className="table-actions">
-                      <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => openEdit(s)}>
+                      <button type="button" className="btn-secondary" disabled={busy !== null || s.kind === "csv"} onClick={() => openEdit(s)}>
                         {a.edit}
                       </button>
-                      <button type="button" className="btn-ghost" disabled={busy !== null} onClick={() => void runTest(s.id)}>
+                      <button type="button" className="btn-ghost" disabled={busy !== null || s.kind === "csv"} onClick={() => void runTest(s.id)}>
                         {busy === `test:${s.id}` ? a.testing : a.test}
                       </button>
                       <button type="button" className="btn-ghost" disabled={busy !== null} onClick={() => void runSync(s.id)}>

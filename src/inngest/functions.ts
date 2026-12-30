@@ -278,15 +278,11 @@ export const clientSourceSync = inngest.createFunction(
       const { finishSourceSync } = await import("@/lib/client-sources/store");
       return finishSourceSync(tenantId, sourceId, counts, mode, complete);
     });
-    if (stats.created > 0) {
+    // A resumed CSV upload may have added people in the attempt that failed, so a new version always counts.
+    if (stats.created > 0 || stats.versionActivated) {
       const waiting = await step.run("waiting-campaigns", async () => {
-        const { reopenDoneFollowingCampaigns } = await import("@/lib/campaigns/engine");
-        await reopenDoneFollowingCampaigns(tenantId);
-        const { prisma: db } = await import("@/lib/db");
-        return db.campaign.findMany({
-          where: { tenantId, status: "scheduled", waitReason: "waiting_for_clients" },
-          select: { id: true },
-        });
+        const { campaignsForNewClients } = await import("@/lib/campaigns/engine");
+        return campaignsForNewClients(tenantId, sourceId);
       });
       if (waiting.length) {
         const { campaignRunEvent } = await import("@/lib/campaigns/run-event");
@@ -301,13 +297,16 @@ export const clientSourceSync = inngest.createFunction(
   },
 );
 
-/** Same minute as crm-digest, so both share one Neon wake. A full sync stays manual. */
+/**
+ * Same minute as crm-digest, so both share one Neon wake. A full sync stays manual.
+ * A CSV source changes only when someone uploads a file, so there is nothing to poll.
+ */
 export const clientSourcesHourly = inngest.createFunction(
   { id: "client-sources-hourly", retries: 1 },
   { cron: "0 * * * *" },
   async ({ step }) => {
     const sources = await step.run("sources", () =>
-      cronStep(() => prisma.clientSource.findMany({ select: { id: true, tenantId: true } })),
+      cronStep(() => prisma.clientSource.findMany({ where: { kind: { not: "csv" } }, select: { id: true, tenantId: true } })),
     );
     if (!sources.length) return { sources: 0 };
     const { syncEvent } = await import("@/lib/client-sources/dispatch");

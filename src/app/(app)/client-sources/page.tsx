@@ -1,5 +1,6 @@
-import { AdminClientSources, type ConnectorOption } from "@/components/client-sources/AdminClientSources";
-import { listConnectors } from "@/lib/client-sources/registry";
+import Link from "next/link";
+import { ClientSourceList } from "@/components/client-sources/ClientSourceList";
+import { PageHeader } from "@/components/PageHeader";
 import { listClientSources } from "@/lib/client-sources/store";
 import { getUiLang } from "@/lib/cookies";
 import { requireTenantRoleForPage } from "@/lib/tenant-role";
@@ -7,28 +8,28 @@ import { uiCopy } from "@/lib/ui";
 
 export const dynamic = "force-dynamic";
 
-/** Current tenant: list, add, edit, and remove CRM client sources. */
+/** Current tenant: every client source. Details and actions are on each source's own page. */
 export default async function ClientSourcesPage() {
   const { tenantId } = await requireTenantRoleForPage("manager");
   const lang = await getUiLang();
-  const ui = uiCopy(lang);
+  const copy = uiCopy(lang).clientSources;
   const sources = await listClientSources(tenantId);
-  const connectors: ConnectorOption[] = listConnectors().map((c) => ({
-    kind: c.kind,
-    label: c.label[lang],
-    credentialFields: c.credentialFields.map((f) => ({ key: f.key, label: f.label[lang], secret: f.secret })),
-    defaultConfig: JSON.stringify(c.parseConfig({}), null, 2),
-  }));
-
+  const add = (
+    <Link href="/client-sources/new" className="btn">
+      {copy.admin.connect}
+    </Link>
+  );
   return (
-    <AdminClientSources
-      apiBase="/api/client-sources"
-      copy={ui.clientSources}
-      lang={lang}
-      connectors={connectors}
-      initial={sources}
-      title={ui.clientSources.admin.indexTitle}
-      blurb={ui.clientSources.admin.indexBlurb}
-    />
+    <>
+      <PageHeader title={copy.admin.indexTitle} blurb={copy.screens.listBlurb} actions={sources.length ? add : null} />
+      {sources.length ? (
+        <ClientSourceList copy={copy} lang={lang} sources={sources} />
+      ) : (
+        <div className="empty-state">
+          <p>{copy.screens.empty}</p>
+          {add}
+        </div>
+      )}
+    </>
   );
 }

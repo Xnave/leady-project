@@ -52,6 +52,7 @@ model Tenant {
   rapidDemos           RapidDemo[]
   alertSettings        TenantAlertSettings?
   clientSources        ClientSource[]
+  clientSourceVersions ClientSourceVersion[]
   contacts             Contact[]
   dossiers             Dossier[]
   leadDocuments        LeadDocument[]
@@ -649,9 +650,52 @@ model ClientSource {
   updatedAt      DateTime  @updatedAt
 
   contacts Contact[]
+  versions ClientSourceVersion[]
 
   @@index([tenantId])
   @@index([tenantId, kind])
+}
+
+/// One uploaded file of a CSV source.
+model ClientSourceVersion {
+  id             String       @id @default(cuid())
+  tenantId       String
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sourceId       String
+  source         ClientSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  /// 1, 2, 3... within the source.
+  number         Int
+  fileName       String       @default("")
+  /// SHA-256 of the uploaded bytes.
+  fileHash       String
+  /// applying | synced | active | superseded. Synced = every chunk was written; active follows when the sync finishes.
+  status         String       @default("applying")
+  /// Source config (columns and identity) this version was applied with.
+  mapping        Json         @default("{}")
+  /// Off: people already stored are left as they are, and only new ones are added.
+  updateExisting Boolean      @default(true)
+  rowCount       Int          @default(0)
+  /// File checks (duplicate, invalid) and, once applied, created / updated / unchanged.
+  stats          Json         @default("{}")
+  createdBy      String       @default("")
+  createdAt      DateTime     @default(now())
+  appliedAt      DateTime?
+
+  chunks ClientSourceChunk[]
+
+  @@unique([sourceId, number])
+  @@index([tenantId, sourceId, status])
+}
+
+/// Rows of one version, one chunk per sync page. Deleted when a newer version becomes active.
+model ClientSourceChunk {
+  id        String              @id @default(cuid())
+  versionId String
+  version   ClientSourceVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  index     Int
+  rows      Json
+
+  @@unique([versionId, index])
 }
 
 /**
@@ -684,6 +728,8 @@ model Contact {
   sourceUpdatedAt    DateTime?
   /** Stored client that now matches a skip rule (e.g. archived): still synced, left out of audiences. */
   skipped            Boolean      @default(false)
+  /** Hash of the stored values. A CSV sync skips the write when it is unchanged. "" = not computed. */
+  contentHash        String       @default("")
   leadId             String?
   lead               Lead?        @relation(fields: [leadId], references: [id], onDelete: SetNull)
   syncedAt           DateTime     @default(now())

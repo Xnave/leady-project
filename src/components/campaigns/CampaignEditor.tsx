@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Icon } from "@/components/crm/Icon";
 import { Toast } from "@/components/Toast";
-import type { EditorSource, EditorTemplate, MappedTag } from "@/lib/campaigns/page-data";
+import type { EditorSource, EditorTemplate } from "@/lib/campaigns/page-data";
 import type { Audience, ParamSpec, SendWindow } from "@/lib/campaigns/rules";
 import {
   CAMPAIGN_SEND_GAP_DEFAULT_MS,
@@ -324,7 +324,7 @@ export function CampaignEditor({
 }: {
   copy: Copy;
   lang: UiLang;
-  data: { templates: EditorTemplate[]; sources: EditorSource[]; mappedTags: MappedTag[]; hasClientSource: boolean; businessName: string; whatsappPhone: string | null };
+  data: { templates: EditorTemplate[]; sources: EditorSource[]; hasClientSource: boolean; businessName: string; whatsappPhone: string | null };
   pickedLeadIds: string[];
   initial: EditorInitial | null;
   /** An already scheduled campaign: save the setup, without the first-send confirmation. */
@@ -373,6 +373,12 @@ export function CampaignEditor({
       Array.from({ length: paramCount }, (_, i) => params[i] ?? { source: i === 0 ? "first_name" : "business_name", value: "", fallback: "", key: "" }),
     [params, paramCount],
   );
+  /** Fields of the chosen source, or of every source when all are included. Picked leads have none. */
+  const sourceTags = useMemo(() => {
+    if (audienceKind !== "clients") return [];
+    const chosen = data.sources.filter((s) => sourceId === "all" || s.id === sourceId);
+    return [...new Map(chosen.flatMap((s) => s.tags).map((t) => [t.key, t])).values()];
+  }, [audienceKind, sourceId, data.sources]);
   const slot = Math.min(selectedSlot, Math.max(0, paramCount - 1));
   const active = specs[slot];
 
@@ -561,7 +567,7 @@ export function CampaignEditor({
                       {f.paramSources[source]}
                     </button>
                   ))}
-                  {data.mappedTags.map((tag) => (
+                  {sourceTags.map((tag) => (
                     <button
                       key={tag.key}
                       type="button"

@@ -114,6 +114,7 @@ const {
   freezeAudience,
   finishCampaignRun,
   reopenDoneFollowingCampaigns,
+  campaignsForNewClients,
 } = await import("./engine");
 const { prisma } = await import("@/lib/db");
 
@@ -704,6 +705,24 @@ describe("resolveAudience clients", () => {
     if (one === "audience_too_large" || all === "audience_too_large") return;
     expect(one.map((r) => r.contactId)).toEqual(["contact-1"]);
     expect(all.map((r) => r.contactId).sort()).toEqual(["contact-1", "contact-2"]);
+  });
+
+  it("wakes only campaigns that follow the source with new people, reminders pending or not", async () => {
+    const base = { tenantId: "t1", templateId: "tpl", status: "scheduled", scheduledAt: NOW };
+    const follows = (sourceId: string | null) => ({ kind: "clients", sourceId });
+    db.campaign = [
+      { ...base, id: "clients", waitReason: "waiting_for_clients", audience: follows("src-1") },
+      { ...base, id: "reminder", waitReason: "waiting_follow_up", audience: follows("src-1") },
+      { ...base, id: "all", waitReason: "waiting_follow_up", audience: follows("all") },
+      { ...base, id: "done", status: "done", waitReason: "", audience: follows("src-1") },
+      { ...base, id: "other", waitReason: "waiting_follow_up", audience: follows("src-2") },
+      { ...base, id: "frozen", waitReason: "waiting_follow_up", audience: follows(null) },
+      { ...base, id: "leads", waitReason: "waiting_follow_up", audience: { kind: "leads", leadIds: ["x"] } },
+      { ...base, id: "quiet", waitReason: "quiet_hours", audience: follows("src-1") },
+      { ...base, id: "paused", status: "paused", waitReason: "waiting_follow_up", audience: follows("src-1") },
+      { ...base, id: "tenant2", tenantId: "t2", waitReason: "waiting_for_clients", audience: follows("all") },
+    ];
+    expect((await campaignsForNewClients("t1", "src-1")).map((c) => c.id).sort()).toEqual(["all", "clients", "done", "reminder"]);
   });
 
   it("keeps the first page when a refresh asks not to refuse the cap", async () => {

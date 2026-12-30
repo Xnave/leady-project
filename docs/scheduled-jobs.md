@@ -19,7 +19,7 @@ Locally, put `INNGEST_CRONS=1` in `.env` and restart Next (`npm run dev`). The f
 | Function | Cron | What it does |
 |---|---|---|
 | `crm-digest` | `0 * * * *` | Sends the owner digest for tenants whose local hour is `digestHour`. |
-| `client-sources-hourly` | `0 * * * *` | Queues an incremental sync for every connected CRM. |
+| `client-sources-hourly` | `0 * * * *` | Queues an incremental sync for every connected CRM. CSV sources are skipped; they change only when a file is uploaded. |
 
 They share minute 0 so both fit one Neon wake. A new hourly job belongs on that same minute. `documents-invites-hourly` is `:30` on the deploy that still has it, and that function is not in this tree. When it lands here, move it to `:00`.
 

@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { getConnector } from "@/lib/client-sources/registry";
+import { sourceFields } from "@/lib/client-sources/registry";
 import { prisma } from "@/lib/db";
 import { formatPhoneDisplay } from "@/lib/leads";
 import { requirePermissionForPage } from "@/lib/tenant-role";
@@ -22,22 +22,14 @@ export async function campaignPageAccess() {
 }
 
 export type EditorTemplate = { id: string; title: string; text: string; body: string; category: string; paramCount: number; examples: string[] };
-export type EditorSource = { id: string; label: string; kind: string };
 export type MappedTag = { key: string; label: string };
+export type EditorSource = { id: string; label: string; kind: string; tags: MappedTag[] };
 
-function mappedTags(kinds: string[], lang: UiLang): MappedTag[] {
-  const seen = new Set<string>();
-  const tags: MappedTag[] = [];
-  for (const kind of kinds) {
-    const connector = getConnector(kind);
-    if (!connector) continue;
-    for (const field of connector.fieldCatalog) {
-      if (field.type !== "text" || !field.agentVisible || field.phoneKey || seen.has(field.key)) continue;
-      seen.add(field.key);
-      tags.push({ key: field.key, label: field.label[lang] });
-    }
-  }
-  return tags;
+/** Fields of this source that a template variable can use. */
+export function mappedTags(source: { kind: string; config: unknown }, lang: UiLang): MappedTag[] {
+  return sourceFields(source)
+    .filter((f) => f.type === "text" && f.agentVisible && !f.phoneKey)
+    .map((f) => ({ key: f.key, label: f.label[lang] }));
 }
 
 export async function editorData(tenantId: string, lang: UiLang) {
@@ -50,7 +42,7 @@ export async function editorData(tenantId: string, lang: UiLang) {
     prisma.clientSource.findMany({
       where: { tenantId },
       orderBy: { createdAt: "asc" },
-      select: { id: true, label: true, kind: true },
+      select: { id: true, label: true, kind: true, config: true },
     }),
     prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
     tenantWhatsAppAccount(tenantId),
@@ -67,8 +59,7 @@ export async function editorData(tenantId: string, lang: UiLang) {
         examples: Array.isArray(t.examples) ? t.examples.filter((e): e is string => typeof e === "string") : [],
       }),
     ),
-    sources,
-    mappedTags: mappedTags(sources.map((s) => s.kind), lang),
+    sources: sources.map((s): EditorSource => ({ id: s.id, label: s.label, kind: s.kind, tags: mappedTags(s, lang) })),
     hasClientSource: sources.length > 0,
     businessName: tenant?.name ?? "",
     whatsappPhone: account ? formatPhoneDisplay(account.phone) || account.phone : null,

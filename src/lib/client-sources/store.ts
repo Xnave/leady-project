@@ -3,6 +3,8 @@ import { ZodError } from "zod";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
 import { logError } from "@/lib/logging";
+import { CSV_KIND, parseCsvConfig } from "./csv";
+import { activateSyncedVersion, csvSyncStore, markVersionSynced, versionToSync } from "./csv-store";
 import { getConnector } from "./registry";
 import {
   addCounts,
@@ -25,7 +27,13 @@ import type { AnyClientConnector, BaseSourceConfig } from "./types";
 
 export type SyncMode = "full" | "incremental";
 
-export type SyncStats = SyncCounts & { duplicatePhone: number; mode: SyncMode; complete: boolean };
+export type SyncStats = SyncCounts & {
+  duplicatePhone: number;
+  mode: SyncMode;
+  complete: boolean;
+  /** This sync finished a newly uploaded CSV version. */
+  versionActivated?: boolean;
+};
 
 /** What screens and API responses may see. No credentials, ever. */
 export type ContactPreview = {
@@ -78,8 +86,15 @@ function publicSource(row: SourceRow, contactCount: number, sampleContacts: Cont
 
 const SAMPLE_CONTACTS = 8;
 
-export async function listClientSources(tenantId: string): Promise<PublicClientSource[]> {
-  const rows = await prisma.clientSource.findMany({ where: { tenantId }, orderBy: { createdAt: "asc" } });
+export async function getClientSource(tenantId: string, sourceId: string): Promise<PublicClientSource | null> {
+  return (await listClientSources(tenantId, sourceId))[0] ?? null;
+}
+
+export async function listClientSources(tenantId: string, onlyId?: string): Promise<PublicClientSource[]> {
+  const rows = await prisma.clientSource.findMany({
+    where: { tenantId, ...(onlyId ? { id: onlyId } : {}) },
+    orderBy: { createdAt: "asc" },
+  });
   if (!rows.length) return [];
   const sourceIds = rows.map((r) => r.id);
   const [counts, ...samplePages] = await Promise.all([
@@ -145,11 +160,35 @@ export type SaveSourceInput = {
   config?: unknown;
 };
 
-export type SaveSourceError = "unknown_kind" | "bad_credentials" | "bad_config" | "credentials_required" | "not_found";
+export type SaveSourceError =
+  | "unknown_kind"
+  | "bad_credentials"
+  | "bad_config"
+  | "credentials_required"
+  | "not_found"
+  /** A CSV source is created by uploading its file. */
+  | "file_required"
+  | "identity_locked";
 
 function configError(err: unknown): string {
   if (err instanceof ZodError) return err.issues.map((i) => `${i.path.join(".") || "config"}: ${i.message}`).join("; ");
   return err instanceof Error ? err.message : "bad_config";
+}
+
+/** CSV files and mappings change only through an upload (`applyCsv`). Here only the name can change. */
+async function renameCsvSource(
+  tenantId: string,
+  input: SaveSourceInput,
+): Promise<{ source: PublicClientSource } | { error: SaveSourceError; detail?: string }> {
+  if (!input.id) return { error: "file_required" };
+  const existing = await prisma.clientSource.findFirst({ where: { id: input.id, tenantId, kind: CSV_KIND } });
+  if (!existing) return { error: "not_found" };
+  const row = await prisma.clientSource.update({
+    where: { id: existing.id },
+    data: { label: (input.label ?? existing.label).trim().slice(0, 80) },
+  });
+  const count = await prisma.contact.count({ where: { tenantId, sourceId: row.id } });
+  return { source: publicSource(row, count) };
 }
 
 /** Create a source, or update one by id. Multiple sources of the same kind are allowed. */
@@ -159,6 +198,7 @@ export async function saveClientSource(
 ): Promise<{ source: PublicClientSource } | { error: SaveSourceError; detail?: string }> {
   const connector = getConnector(input.kind);
   if (!connector) return { error: "unknown_kind" };
+  if (connector.kind === CSV_KIND) return renameCsvSource(tenantId, input);
 
   let config: BaseSourceConfig;
   try {
@@ -223,6 +263,13 @@ async function loadForSync(tenantId: string, sourceId: string): Promise<LoadedSo
   if (!row) throw new Error("source_not_found");
   const connector = getConnector(row.kind);
   if (!connector) throw new Error(`unknown_kind:${row.kind}`);
+  if (row.kind === CSV_KIND) {
+    const version = await versionToSync(tenantId, sourceId);
+    if (!version) throw new Error("file_required");
+    // Updating off = leave stored clients as they are; the freeze rule already does exactly that.
+    const config = { ...parseCsvConfig(row.config), freezeAfterFirstSync: !version.updateExisting };
+    return { row, connector, credentials: { versionId: version.id }, config };
+  }
   if (!row.credentialsEnc) throw new Error("credentials_required");
   const credentials = JSON.parse(decryptSecret(row.credentialsEnc)) as unknown;
   const config = connector.parseConfig(row.config);
@@ -287,6 +334,7 @@ export function prismaSyncStore(tenantId: string, sourceId: string): SyncStore {
               startedAtConfidence: r.startedAt.confidence,
               sourceUpdatedAt: r.sourceUpdatedAt,
               skipped: r.skipped,
+              contentHash: r.contentHash ?? "",
               syncedAt,
             };
             // Same phone: keep the link unless this page found one. New phone: the link follows it, even to none.
@@ -355,18 +403,21 @@ export async function syncSourcePage(
   updatedSince: string | null,
 ): Promise<{ counts: SyncCounts; nextCursor: string | null }> {
   const loaded = await loadForSync(tenantId, sourceId);
+  const isCsv = loaded.row.kind === CSV_KIND;
+  const store = prismaSyncStore(tenantId, sourceId);
   try {
     const page = await syncPage({
       key: sourceId,
       connector: loaded.connector,
       credentials: loaded.credentials,
       config: loaded.config,
-      store: prismaSyncStore(tenantId, sourceId),
+      store: isCsv ? csvSyncStore(tenantId, sourceId, store) : store,
       cursor,
       updatedSince: updatedSince ? new Date(updatedSince) : null,
       syncSince: loaded.row.syncSince,
       now: new Date(),
     });
+    if (isCsv && !page.nextCursor) await markVersionSynced(tenantId, (loaded.credentials as { versionId: string }).versionId);
     return { counts: page.counts, nextCursor: page.nextCursor };
   } catch (err) {
     const safeMessage = safeErrorMessage(err, credentialSecrets(loaded.credentials));
@@ -393,6 +444,10 @@ export async function finishSourceSync(
   complete: boolean,
 ): Promise<SyncStats> {
   const stats: SyncStats = { ...counts, duplicatePhone: await duplicatePhones(tenantId, sourceId), mode, complete };
+  if (complete) {
+    const { created, updated, unchanged, skipped } = counts;
+    if (await activateSyncedVersion(tenantId, sourceId, { created, updated, unchanged, kept: skipped })) stats.versionActivated = true;
+  }
   await prisma.clientSource.updateMany({
     where: { id: sourceId, tenantId },
     data: {

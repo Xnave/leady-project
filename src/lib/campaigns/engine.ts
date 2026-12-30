@@ -107,6 +107,20 @@ async function alreadyOnCampaign(tenantId: string, campaignId?: string): Promise
   };
 }
 
+/** Recipient fields for these contacts, in the order given. */
+async function contactDetails(tenantId: string, ids: string[]) {
+  const load = (batch: string[]) =>
+    prisma.contact.findMany({
+      where: { tenantId, id: { in: batch } },
+      select: { id: true, phone: true, phoneStatus: true, name: true, leadId: true, mapped: true, source: { select: { kind: true } } },
+    });
+  const byId = new Map<string, Awaited<ReturnType<typeof load>>[number]>();
+  for (let i = 0; i < ids.length; i += 5_000) {
+    for (const c of await load(ids.slice(i, i + 5_000))) byId.set(c.id, c);
+  }
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
 /** Audience → one recipient per phone. Recipients with no usable phone are kept (keyed by id) so they are counted. */
 export async function resolveAudience(
   tenantId: string,
@@ -124,26 +138,26 @@ export async function resolveAudience(
       startedAt: { not: null, ...(range.gte ? { gte: range.gte } : {}), ...(range.lte ? { lte: range.lte } : {}) },
       ...(audience.confidence.length ? { startedAtConfidence: { in: audience.confidence } } : {}),
     };
-    const exclude = [
-      ...(taken.contactIds.length ? [{ id: { notIn: taken.contactIds } }] : []),
-      ...(taken.phones.length ? [{ phone: { notIn: taken.phones } }] : []),
-    ];
     const source = audience.sourceId && audience.sourceId !== "all" ? { sourceId: audience.sourceId } : {};
     // A stored client that now matches a skip rule (e.g. archived) is never an audience member.
     const where =
       audience.includeNoStartedAt && !hasRange
-        ? { tenantId, skipped: false, ...source, OR: [dated, { startedAt: null }], ...(exclude.length ? { AND: exclude } : {}) }
-        : { tenantId, skipped: false, ...source, ...dated, ...(exclude.length ? { AND: exclude } : {}) };
-    const found = await prisma.contact.findMany({
+        ? { tenantId, skipped: false, ...source, OR: [dated, { startedAt: null }] }
+        : { tenantId, skipped: false, ...source, ...dated };
+    // People already on the campaign are removed here, not in the query: a large campaign
+    // would pass more ids than one Postgres statement accepts.
+    const takenIds = new Set(taken.contactIds);
+    const takenPhones = new Set(taken.phones);
+    const matching = await prisma.contact.findMany({
       where,
-      select: { id: true, phone: true, phoneStatus: true, name: true, leadId: true, mapped: true, source: { select: { kind: true } } },
+      select: { id: true, phone: true },
       // Dated records first, so the one-per-phone merge keeps the client with a deal date.
       orderBy: { startedAt: { sort: "desc", nulls: "last" } },
-      take: AUDIENCE_CAP + 1,
     });
-    // A full page means at least one more client matched. Confirm refuses. A later refresh keeps the first page.
-    if (found.length > AUDIENCE_CAP && overflow === "refuse") return "audience_too_large";
-    const contacts = found.slice(0, AUDIENCE_CAP);
+    const fresh = matching.filter((c) => !takenIds.has(c.id) && !takenPhones.has(c.phone));
+    // Over the cap, confirm refuses. A later refresh keeps the first page.
+    if (fresh.length > AUDIENCE_CAP && overflow === "refuse") return "audience_too_large";
+    const contacts = await contactDetails(tenantId, fresh.slice(0, AUDIENCE_CAP).map((c) => c.id));
     for (const c of contacts) {
       const field = getConnector(c.source.kind)?.archivedField;
       const mapped = (c.mapped ?? {}) as Record<string, unknown>;
@@ -1354,6 +1368,23 @@ export async function reopenDoneFollowingCampaigns(tenantId: string): Promise<nu
     data: { status: "scheduled", waitReason: "waiting_for_clients" },
   });
   return res.count;
+}
+
+/**
+ * Campaigns to run because this source has new people. That includes a campaign waiting
+ * on a reminder: without this, new people would get the opener only when it is due.
+ */
+export async function campaignsForNewClients(tenantId: string, sourceId: string): Promise<{ id: string }[]> {
+  await reopenDoneFollowingCampaigns(tenantId);
+  const rows = await prisma.campaign.findMany({
+    where: { tenantId, status: "scheduled", waitReason: { in: ["waiting_for_clients", "waiting_follow_up"] } },
+    select: { id: true, audience: true },
+  });
+  return rows.flatMap((r) => {
+    const audience = parseAudience(r.audience);
+    const follows = audience?.kind === "clients" && (audience.sourceId === "all" || audience.sourceId === sourceId);
+    return follows ? [{ id: r.id }] : [];
+  });
 }
 
 /** Campaigns a wake would run now. A quiet-hours or follow-up wait stays off until that wait is over. */

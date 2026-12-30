@@ -36,11 +36,13 @@ export type ContactUpsert = {
    * here: they keep updating but drop out of audiences. New ones are not stored.
    */
   skipped: boolean;
+  /** Set by sources that skip unchanged rows (CSV). */
+  contentHash?: string;
 };
 
 export type SyncStore = {
-  /** Upsert on (tenant, source, externalId). Returns how many rows were new. */
-  upsertContacts(rows: ContactUpsert[]): Promise<{ created: number; updated: number }>;
+  /** Upsert on (tenant, source, externalId). Returns how many rows were new. `unchanged` rows were not written. */
+  upsertContacts(rows: ContactUpsert[]): Promise<{ created: number; updated: number; unchanged?: number }>;
   /** Lead ids by normalized phone, for this tenant only. */
   leadIdsByPhone(phones: string[]): Promise<Map<string, string>>;
   /** Which of these external ids are already stored for this source. */
@@ -54,6 +56,8 @@ export type SyncCounts = {
   synced: number;
   created: number;
   updated: number;
+  /** Same as stored, so not written. Only sources that compare rows (CSV) count these. */
+  unchanged: number;
   skipped: number;
   /** New clients that failed the keep rules, so they were not stored. */
   outOfScope: number;
@@ -64,7 +68,7 @@ export type SyncCounts = {
 };
 
 export function emptyCounts(): SyncCounts {
-  return { fetched: 0, synced: 0, created: 0, updated: 0, skipped: 0, outOfScope: 0, noPhone: 0, invalidPhone: 0, linkedLeads: 0, pages: 0 };
+  return { fetched: 0, synced: 0, created: 0, updated: 0, unchanged: 0, skipped: 0, outOfScope: 0, noPhone: 0, invalidPhone: 0, linkedLeads: 0, pages: 0 };
 }
 
 export function addCounts(a: SyncCounts, b: SyncCounts): SyncCounts {
@@ -254,6 +258,7 @@ export async function syncPage(input: SyncPageInput): Promise<SyncPageResult> {
     const written = await input.store.upsertContacts(rows);
     counts.created = written.created;
     counts.updated = written.updated;
+    counts.unchanged = written.unchanged ?? 0;
   }
   return { counts, nextCursor: page.nextCursor, fieldKeys };
 }

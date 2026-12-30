@@ -409,6 +409,21 @@ function emptyMetrics(): CampaignMetrics {
   return { queued: 0, sending: 0, sent: 0, failed: 0, skipped: 0, unknown: 0 };
 }
 
+/** Campaigns that take new people from this source, newest first. */
+export async function campaignsUsingSource(tenantId: string, sourceId: string) {
+  const rows = await prisma.campaign.findMany({
+    where: { tenantId },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+    select: { id: true, name: true, status: true, audience: true },
+  });
+  return rows.flatMap(({ audience: raw, ...campaign }) => {
+    const audience = parseAudience(raw);
+    const uses = audience?.kind === "clients" && (audience.sourceId === "all" || audience.sourceId === sourceId);
+    return uses ? [campaign] : [];
+  });
+}
+
 export async function listCampaigns(tenantId: string) {
   const [rows, counts] = await Promise.all([
     prisma.campaign.findMany({

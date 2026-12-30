@@ -781,6 +781,87 @@ export type UiCopy = {
   };
   /** Tenant CRM clients (client campaigns PR 2): admin connect screen and the Clients tab. */
   clientSources: {
+    /** The tenant's own list, details and new-source screens. */
+    screens: {
+      cancel: string;
+      saving: string;
+      searchPlaceholder: string;
+      allTypes: string;
+      noMatches: string;
+      listBlurb: string;
+      empty: string;
+      colType: string;
+      colUpdated: string;
+      backToList: string;
+      backToSource: string;
+      newTitle: string;
+      pickType: string;
+      csvHint: string;
+      crmHint: string;
+      steps: Record<"file" | "mapping" | "review", string>;
+      dropTitle: string;
+      dropHint: string;
+      changeFile: string;
+      reading: string;
+      /** "{rows}", "{columns}" */
+      fileFacts: string;
+      previewTitle: string;
+      mappingHint: string;
+      colColumn: string;
+      colExample: string;
+      colField: string;
+      notUsed: string;
+      customField: string;
+      customName: string;
+      identity: string;
+      identityHint: string;
+      /** "{field}" */
+      identityFixed: string;
+      /** "{columns}" */
+      missingColumns: string;
+      name: string;
+      nameHint: string;
+      updateExisting: string;
+      updateExistingHint: string;
+      delta: Record<"created" | "updated" | "unchanged" | "kept" | "missing" | "duplicate" | "missing_phone" | "invalid_phone" | "missing_identity", string>;
+      problems: Record<"duplicate" | "missing_phone" | "invalid_phone" | "missing_identity", string>;
+      skippedRows: string;
+      /** "{n}", "{problem}" */
+      skippedRow: string;
+      nothingToSave: string;
+      campaignNote: string;
+      next: string;
+      previous: string;
+      checking: string;
+      saveNew: string;
+      saveVersion: string;
+      upload: string;
+      /** "{name}" */
+      uploadTitle: string;
+      rename: string;
+      contactsInSource: string;
+      mappedFields: string;
+      lastAdded: string;
+      lastUpdated: string;
+      lastSyncTitle: string;
+      mappingTitle: string;
+      mappingChangeHint: string;
+      versionsTitle: string;
+      colVersion: string;
+      colFile: string;
+      colUploaded: string;
+      colRows: string;
+      colAdded: string;
+      colUpdatedCount: string;
+      colSkipped: string;
+      versionStatuses: Record<"applying" | "synced" | "active" | "superseded", string>;
+      campaignsTitle: string;
+      noCampaigns: string;
+      newCampaign: string;
+      applying: string;
+      resume: string;
+      errors: Record<"empty" | "too_large" | "too_many_rows" | "too_many_columns" | "unclosed_quote" | "no_rows" | "not_text" | "file_required" | "bad_mapping" | "missing_columns" | "identity_locked" | "no_usable_rows" | "not_found" | "busy" | "phone_required" | "name_required" | "duplicate_field" | "bad_custom_field" | "identity_not_mapped" | "sync_failed" | "failed", string>;
+    };
     statuses: Record<"idle" | "syncing" | "ok" | "error", string>;
     stats: Record<"synced" | "created" | "updated" | "skipped" | "outOfScope" | "noPhone" | "invalidPhone" | "duplicatePhone" | "linkedLeads", string>;
     confidence: Record<"high" | "medium_high" | "medium" | "low", string>;

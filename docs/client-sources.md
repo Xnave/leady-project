@@ -7,14 +7,15 @@ Client campaigns PR 2 (ClickUp `z8rp3ff7x5`). A tenant's **own CRM** is synced i
 | Piece | Where |
 | --- | --- |
 | Connector interface | `src/lib/client-sources/types.ts` |
-| Registered connectors | `src/lib/client-sources/registry.ts` (Smart NPV, HTTP JSON; plus `fake` outside production) |
+| Registered connectors | `src/lib/client-sources/registry.ts` (Smart NPV, HTTP JSON, CSV; plus `fake` outside production) |
 | Smart NPV connector | `src/lib/client-sources/smartnpv.ts` (field catalog, paging, deal date). HTTP goes through `fetchSmartClientList` in `src/lib/documents/smart-npv.ts`, the one module that talks to Smart NPV and only to `www.snpv.co.il`. |
 | HTTP JSON connector | `src/lib/client-sources/http.ts` — `GET {baseUrl}/clients` with Bearer token. Same contract as the mock CRM (`npm run mock-crm`). |
 | Generic sync (pure, store injected) | `src/lib/client-sources/sync.ts` |
 | Prisma store, encryption, public view | `src/lib/client-sources/store.ts` |
 | Inngest | `client-source-sync` (event `client-sources/sync.requested`, one step per page, one run per source) and `client-sources-hourly` (`0 * * * *`, same minute as the digest) in `src/inngest/functions.ts`. See [scheduled-jobs.md](scheduled-jobs.md). |
-| Tenant screen | `/client-sources` — list, add, edit, remove, test, and sync for the current business (owners/admins). Nav: מקורות לקוחות. Multiple sources per tenant are allowed, including several of the same connector kind. |
-| Admin screen | `/admin/client-sources/[tenantId]` (same UI; link on each tenant row in `/admin`) |
+| CSV files | `csv-parse.ts` (reading), `csv.ts` (mapping, connector), `csv-delta.ts` (what changed), `csv-store.ts` (versions, preview, apply). See [CSV files](#csv-files). |
+| Tenant screens | `/client-sources` (list), `/client-sources/new` (choose a type, then the CSV wizard or the CRM form), `/client-sources/[id]` (counts, mapping, versions, campaigns, actions; `?upload=1` adds a CSV version). Owners/admins. Nav: מקורות לקוחות. Multiple sources per tenant are allowed, including several of the same connector kind. |
+| Admin screen | `/admin/client-sources/[tenantId]` (one screen for CRM sources, no CSV upload; link on each tenant row in `/admin`) |
 | Clients tab | Not here: `/clients` is the documents screen and lists document files only ([documents.md](documents.md#clients-screen)). Contacts are a campaign audience. |
 
 A tenant may connect more than one CRM (e.g. two HTTP sources, or Smart NPV plus HTTP). Campaigns pick a specific `sourceId` or `all`. Document upload still uses the **oldest** Smart NPV source for credentials until a source is chosen explicitly.
@@ -22,6 +23,18 @@ A tenant may connect more than one CRM (e.g. two HTTP sources, or Smart NPV plus
 ## Adding a CRM
 
 Write a connector (`kind`, `credentialsSchema`, `credentialFields`, `parseConfig`, `authenticate`, `fetchClients`, `fieldCatalog`, `derive`) and add it to `CONNECTORS` in `registry.ts`. `Contact.mapped` is what readers use. `Contact.raw` is the CRM row when `storeRaw` is on. Mark phone keys with `phoneKey`. Test it with a fake `fetch`, like `smartnpv.test.ts`.
+
+## CSV files
+
+Kind `csv`. No credentials. An upload goes `POST /api/client-sources/csv/preview` (writes nothing) then `POST /api/client-sources/csv`.
+
+- **File:** up to 4 MB, 20,000 rows and 100 columns. Comma, semicolon or tab. UTF-8, UTF-16 or Windows-1255 (Hebrew Excel).
+- **Mapping:** phone and name are required. Other columns map to a standard field or a named custom field. A custom key is a hash of its name, so the same name keeps the same template variable. Unmapped columns are not stored.
+- **Identity:** the phone, or another mapped field chosen when the source is created. It is locked after that, because changing it would duplicate everyone.
+- **Versions:** each upload is a `ClientSourceVersion` with its rows in `ClientSourceChunk` (200 per chunk). The normal sync job reads the chunks as pages. Status goes `applying` → `synced` → `active`, and the version before it becomes `superseded` and loses its rows. An interrupted sync leaves the version open, and "Resume" or the same upload again continues it.
+- **What changes:** new people are added. Existing people are updated only when their row differs (`Contact.contentHash`) and "also update" is on. An empty cell keeps the saved value. People missing from a version stay.
+- **Same file twice:** no new version.
+- **Campaigns:** a finished version wakes campaigns that follow this source, including ones waiting on a reminder. The hourly job skips CSV sources.
 
 ## HTTP JSON connector
 
