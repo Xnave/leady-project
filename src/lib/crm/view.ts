@@ -5,6 +5,7 @@
  * once both were inline, so they were split out and are re-exported here to
  * keep `loadLeadRows` / `loadLeadView` importable from `@/lib/crm/view`.
  */
+import { outcomeText } from "@/lib/campaigns/outcomes";
 import type { RequestRow } from "@/lib/requests";
 import { requestSummaryLines } from "@/lib/request-view";
 import { isDemoLead, formatPhoneDisplay, leadDisplayName, leadInstagramUsername } from "@/lib/leads";
@@ -64,6 +65,11 @@ export type LeadRowDTO = {
   snoozedUntil: string | null;
   nextStepText: string | null;
   nextStepAt: string | null;
+  /** The next step came from a campaign reply, not from a person. */
+  nextStepAuto?: boolean;
+  /** Label of the lead's answer to a campaign, and that campaign's name. */
+  replyLabel?: string | null;
+  replyCampaign?: string | null;
   stand: string;
   lastAt: string;
   lastBy: "them" | "us";
@@ -82,6 +88,8 @@ export type LeadViewDTO = LeadRowDTO & {
   waUrl: string;
   igUrl: string;
   stageReason: string;
+  /** Why the campaign reply got its label. */
+  replyReason: string;
   stageChangedAt: string;
   notes: { id: string; body: string; authorLabel: string; pinned: boolean; createdAt: string }[];
   timeline: { day: string; items: (Omit<TimelineItem, "at"> & { at: string })[] }[];
@@ -196,6 +204,9 @@ export type LeadRowInput = {
   snoozedUntil: Date | null;
   nextStepText: string | null;
   nextStepAt: Date | null;
+  nextStepSource?: string;
+  /** The latest campaign reply with a label. */
+  campaignReply?: { outcome: string; outcomeLabel: string; campaign: { name: string } } | null;
   lastLeadMessageAt: Date | null;
   lastOutboundAt: Date | null;
   updatedAt: Date;
@@ -241,6 +252,9 @@ export function buildLeadRowDTO(i: LeadRowInput, ui: UiCopy, now: Date): LeadRow
     snoozedUntil: i.snoozedUntil?.toISOString() ?? null,
     nextStepText: i.nextStepText,
     nextStepAt: i.nextStepAt?.toISOString() ?? null,
+    nextStepAuto: Boolean(i.nextStepAt) && i.nextStepSource === "auto",
+    replyLabel: i.campaignReply ? outcomeText(i.campaignReply.outcome, i.campaignReply.outcomeLabel, ui.campaigns.run.outcomes) : null,
+    replyCampaign: i.campaignReply?.campaign.name ?? null,
     stand: whereItStands({
       nextStepText: i.nextStepText,
       requestLine: i.requestLine,

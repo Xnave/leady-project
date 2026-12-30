@@ -68,8 +68,13 @@ describe("deriveFollowUp", () => {
     expect(deriveFollowUp({ stage: "new", ...none, lastLeadMessageAt: at("2026-09-24T10:00:00Z") })).toBeNull();
   });
 
-  it("never marks closed or won stages cold", () => {
-    for (const stage of ["won", "lost", "not_relevant"] as const) {
+  it("still reminds the owner about a postponed lead", () => {
+    const fu = deriveFollowUp({ stage: "postponed", ...none, nextStepAt: at("2026-10-24T06:00:00Z"), lastOutboundAt: at("2026-09-20T09:00:00Z") });
+    expect(fu).toEqual({ reason: "reminder", at: at("2026-10-24T06:00:00Z") });
+  });
+
+  it("never marks closed, won or postponed stages cold", () => {
+    for (const stage of ["won", "lost", "not_relevant", "postponed"] as const) {
       expect(
         deriveFollowUp({ stage, ...none, lastOutboundAt: at("2026-09-20T09:00:00Z") }),
       ).toBeNull();

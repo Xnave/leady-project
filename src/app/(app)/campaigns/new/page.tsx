@@ -24,7 +24,7 @@ export default async function NewCampaignPage({ searchParams }: { searchParams: 
           {ui.campaigns.run.back}
         </Link>
       </p>
-      <CampaignEditor copy={ui.campaigns.run} lang={lang} data={data} pickedLeadIds={leadIds} initial={null} />
+      <CampaignEditor copy={ui.campaigns.run} stages={ui.crm.stages} lang={lang} data={data} pickedLeadIds={leadIds} initial={null} />
     </div>
   );
 }

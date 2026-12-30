@@ -232,6 +232,7 @@ export function MailboxContextPanel({
           <NextStepEditor
             text={d.nextStepText}
             at={d.nextStepAt}
+            auto={d.nextStepAuto}
             ui={ui}
             lang={lang}
             clock={clock}

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Icon } from "@/components/crm/Icon";
 import { Toast } from "@/components/Toast";
 import type { EditorSource, EditorTemplate } from "@/lib/campaigns/page-data";
+import type { ReplyOutcome } from "@/lib/campaigns/outcomes";
 import type { Audience, ParamSpec, SendWindow } from "@/lib/campaigns/rules";
 import {
   CAMPAIGN_SEND_GAP_DEFAULT_MS,
@@ -15,6 +16,7 @@ import {
 } from "@/lib/campaigns/rules";
 import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 import { CampaignReminders, followUpDraft, followUpSteps } from "./CampaignReminders";
+import { CampaignReplies, type RepliesDraft } from "./CampaignReplies";
 import { specsFor, TemplateVariables } from "./TemplateVariables";
 
 type Copy = UiCopy["campaigns"]["run"];
@@ -28,6 +30,8 @@ export type EditorInitial = {
   scheduledAt: string | null;
   sendWindow: SendWindow | null;
   followUps?: unknown;
+  agentReplies?: boolean;
+  replyOutcomes?: ReplyOutcome[];
   sendGapMs?: number | null;
 };
 
@@ -273,6 +277,7 @@ function PersonDialog({
 
 export function CampaignEditor({
   copy,
+  stages,
   lang,
   data,
   pickedLeadIds,
@@ -280,6 +285,7 @@ export function CampaignEditor({
   live = false,
 }: {
   copy: Copy;
+  stages: UiCopy["crm"]["stages"];
   lang: UiLang;
   data: { templates: EditorTemplate[]; sources: EditorSource[]; hasClientSource: boolean; businessName: string; whatsappPhone: string | null };
   pickedLeadIds: string[];
@@ -297,6 +303,7 @@ export function CampaignEditor({
   const [name, setName] = useState(initial?.name ?? "");
   const [templateId, setTemplateId] = useState(initial?.templateId ?? data.templates[0]?.id ?? "");
   const [followUps, setFollowUps] = useState(() => followUpDraft(initial?.followUps, initial?.params ?? []));
+  const [replies, setReplies] = useState<RepliesDraft>({ agentReplies: initial?.agentReplies ?? true, outcomes: initial?.replyOutcomes ?? [] });
   const [gapSeconds, setGapSeconds] = useState(() => {
     const stored = initial?.sendGapMs;
     const seconds = stored == null || stored < CAMPAIGN_SEND_GAP_MIN_MS ? CAMPAIGN_SEND_GAP_DEFAULT_MS / 1000 : Math.round(stored / 1000);
@@ -362,6 +369,8 @@ export function CampaignEditor({
       name,
       templateId,
       followUps: followUpSteps(followUps, data.templates),
+      agentReplies: replies.agentReplies,
+      replyOutcomes: replies.outcomes,
       audience,
       params: specs,
       scheduledAt: keepWhen && schedule ? new Date(schedule).toISOString() : null,
@@ -502,6 +511,8 @@ export function CampaignEditor({
           value={followUps}
           onChange={(next) => (setFollowUps(next), touch())}
         />
+
+        <CampaignReplies copy={copy} stages={stages} value={replies} onChange={(next) => (setReplies(next), touch())} />
 
         <fieldset>
           <legend>{f.audience}</legend>

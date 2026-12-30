@@ -5,6 +5,7 @@ import { cronStep } from "./db-down";
 import { runTurnNow, sendAndSave, type NudgeRequestedEvent } from "@/lib/flow/run-turn";
 import { loadTurnContext } from "@/lib/conversations";
 import { agentRepliesAllowed } from "@/lib/flow/agent-replies";
+import { isMutedByCampaign } from "@/lib/campaigns/outreach";
 import { isReplyPaused } from "@/lib/channels/reply-pause";
 import { draftNudgeReply } from "@/lib/flow/llm";
 import { leadRepliedSinceAnchor } from "@/lib/flow/helpers";
@@ -128,6 +129,9 @@ export const nudgeIfSilent = inngest.createFunction(
       if (!agentRepliesAllowed(ctx)) return { skipped: "agent_replies_disabled" };
       if (await isReplyPaused(data.tenantId, convo.lead.externalUserId)) {
         return { skipped: "reply_paused" };
+      }
+      if (await isMutedByCampaign(data.tenantId, convo.lead.externalUserId)) {
+        return { skipped: "campaign_muted" };
       }
       const stage = flow.stages[data.expectedStage];
       if (!stage) return { skipped: "missing-stage" };
@@ -411,6 +415,35 @@ export const campaignRun = inngest.createFunction(
   },
 );
 
+/**
+ * Sorts a campaign reply into the campaign's labels. Waits for two quiet minutes (15 at
+ * most) so messages sent one after another are read together. One run per recipient.
+ */
+export const classifyCampaignReplies = inngest.createFunction(
+  {
+    id: "campaign-reply-classify",
+    retries: 4,
+    debounce: { key: "event.data.sendId", period: "2m", timeout: "15m" },
+    concurrency: [{ key: "event.data.sendId", limit: 1 }],
+  },
+  { event: "campaigns/reply.received" },
+  ({ event, step }) => classifyStep(step, event.data as { tenantId: string; sendId: string }),
+);
+
+/** The same, when the owner asks for it. No wait. */
+export const reclassifyCampaignReplies = inngest.createFunction(
+  { id: "campaign-reply-reclassify", retries: 4, concurrency: [{ key: "event.data.sendId", limit: 1 }, { limit: 5 }] },
+  { event: "campaigns/reply.reclassify" },
+  ({ event, step }) => classifyStep(step, event.data as { tenantId: string; sendId: string }),
+);
+
+function classifyStep(step: GetStepTools<typeof inngest>, data: { tenantId: string; sendId: string }) {
+  return step.run("classify", async () => {
+    const { classifyCampaignReply } = await import("@/lib/campaigns/classify");
+    return classifyCampaignReply(data.tenantId, data.sendId);
+  });
+}
+
 /** Drop expired demo tenants and wipe page text still inside the rate-limit window. */
 // export const purgeRapidDemos = inngest.createFunction(
 //   { id: "purge-rapid-demos", retries: 1 },
@@ -429,6 +462,6 @@ function cronsEnabled(): boolean {
 
 const cronFunctions = cronsEnabled() ? [crmDigest, clientSourcesHourly] : [];
 
-export const inngestFunctions = [runAgentTurn, nudgeIfSilent, ownerAlert, clientSourceSync, campaignRun, campaignWait, ...cronFunctions
+export const inngestFunctions = [runAgentTurn, nudgeIfSilent, ownerAlert, clientSourceSync, campaignRun, campaignWait, classifyCampaignReplies, reclassifyCampaignReplies, ...cronFunctions
     // , purgeRapidDemos
 ];

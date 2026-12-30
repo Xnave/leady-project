@@ -13,12 +13,13 @@ export type AutoReasonKey =
   | "linkSent"
   | "requestPending"
   | "requestApproved"
+  | "campaignReply"
   | "revived";
 
 /**
  * Map a stored auto `stageReason` (from `collectSignals` / `decideStage`) to its copy key:
  * `request:*:pending`, `request:*:approved`, `flow:*`, `intent:*`, `collect:*`,
- * `contact_collected`, `link_sent`, `engaged`, `first_message`, `revived`. Unknown reasons give null.
+ * `contact_collected`, `link_sent`, `campaign_reply`, `engaged`, `first_message`, `revived`. Unknown reasons give null.
  */
 export function autoReasonKey(reason: string): AutoReasonKey | null {
   const r = reason.trim();
@@ -28,6 +29,7 @@ export function autoReasonKey(reason: string): AutoReasonKey | null {
   if (r.startsWith("intent:")) return "intent";
   if (r.startsWith("collect:") || r === "contact_collected") return "collected";
   if (r === "link_sent") return "linkSent";
+  if (r === "campaign_reply") return "campaignReply";
   if (r === "engaged" || r === "first_message" || r === "revived") return r;
   return null;
 }
@@ -56,6 +58,9 @@ const ROW_KEYS = [
   "snoozedUntil",
   "nextStepText",
   "nextStepAt",
+  "nextStepAuto",
+  "replyLabel",
+  "replyCampaign",
   "stand",
   "lastAt",
   "lastBy",

@@ -21,6 +21,8 @@ import {
 } from "./rules";
 import { loadCampaignSettings } from "./store";
 import { termsAccepted } from "./settings";
+import { replyOutcomesSchema } from "./outcomes";
+import { countRecipients } from "./progress";
 import { isSendable, templateVariables } from "./templates";
 
 /**
@@ -49,6 +51,10 @@ export const campaignInputSchema = z.object({
     .refine((steps) => steps.filter((s) => s.onSilence === "send").length <= MAX_REMINDERS)
     .refine((steps) => steps.filter((s) => s.onSilence === "escalate").length <= 1)
     .default([]),
+  /** Off keeps the agent silent for people whose last campaign message is from this campaign. */
+  agentReplies: z.boolean().default(true),
+  /** Labels for replies. Empty means replies are not classified. */
+  replyOutcomes: replyOutcomesSchema.default([]),
   /** Milliseconds between recipients. Defaults to 30 seconds. */
   sendGapMs: z.number().int().min(CAMPAIGN_SEND_GAP_MIN_MS).max(CAMPAIGN_SEND_GAP_MAX_MS).default(CAMPAIGN_SEND_GAP_DEFAULT_MS),
 });
@@ -129,6 +135,8 @@ function data(input: CampaignInput) {
     sendWindow: input.sendWindow ?? Prisma.DbNull,
     sendGapMs: input.sendGapMs,
     followUps: parseFollowUps(input.followUps),
+    agentReplies: input.agentReplies,
+    replyOutcomes: input.replyOutcomes,
   };
 }
 
@@ -460,9 +468,17 @@ export async function campaignDetail(tenantId: string, id: string) {
     include: { template: true, declaration: true },
   });
   if (!campaign) return null;
-  const [byStatus, byReason, recent] = await Promise.all([
+  const groups = (answered: boolean) =>
+    prisma.campaignSend.groupBy({
+      by: ["status", "remindersSent", "outcome"],
+      where: { campaignId: id, tenantId, repliedAt: answered ? { not: null } : null },
+      _count: { _all: true },
+    });
+  const [byStatus, byReason, silent, answered, recent] = await Promise.all([
     prisma.campaignSend.groupBy({ by: ["status"], where: { campaignId: id, tenantId }, _count: { _all: true } }),
     prisma.campaignSend.groupBy({ by: ["skipReason"], where: { campaignId: id, tenantId, status: "skipped" }, _count: { _all: true } }),
+    groups(false),
+    groups(true),
     prisma.campaignSend.findMany({
       where: { campaignId: id, tenantId },
       orderBy: [{ sentAt: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }],
@@ -477,6 +493,16 @@ export async function campaignDetail(tenantId: string, id: string) {
         sentAt: true,
         leadId: true,
         contactId: true,
+        remindersSent: true,
+        repliedAt: true,
+        lastReplyAt: true,
+        outcome: true,
+        outcomeLabel: true,
+        outcomeReason: true,
+        outcomeSource: true,
+        outcomeAt: true,
+        suggestedStepText: true,
+        suggestedStepAt: true,
       },
     }),
   ]);
@@ -485,6 +511,10 @@ export async function campaignDetail(tenantId: string, id: string) {
   return {
     campaign,
     metrics,
+    counts: countRecipients([
+      ...silent.map((g) => ({ ...g, answered: false, count: g._count._all })),
+      ...answered.map((g) => ({ ...g, answered: true, count: g._count._all })),
+    ]),
     skipReasons: Object.fromEntries(byReason.map((r) => [r.skipReason, r._count._all])) as Record<string, number>,
     recent,
   };

@@ -9,6 +9,7 @@ import { parseAudience, parseParamSpecs } from "@/lib/campaigns/engine";
 import { campaignSendWindow } from "@/lib/campaigns/rules";
 import { campaignDetail } from "@/lib/campaigns/manage";
 import { campaignPageAccess, editorData } from "@/lib/campaigns/page-data";
+import { parseReplyOutcomes } from "@/lib/campaigns/outcomes";
 import { previewText } from "@/lib/campaigns/templates";
 import { getUiLang } from "@/lib/cookies";
 import { prisma } from "@/lib/db";
@@ -54,6 +55,8 @@ export default async function CampaignPage({
           scheduledAt: c.scheduledAt?.toISOString() ?? null,
           sendWindow: c.sendWindow == null ? null : campaignSendWindow(c.sendWindow),
           followUps: c.followUps,
+          agentReplies: c.agentReplies,
+          replyOutcomes: parseReplyOutcomes(c.replyOutcomes),
           sendGapMs: c.sendGapMs,
         }
       : null;
@@ -63,6 +66,7 @@ export default async function CampaignPage({
         {back}
         <CampaignEditor
           copy={run}
+          stages={ui.crm.stages}
           lang={lang}
           data={await editorData(tenantId, lang)}
           pickedLeadIds={[]}
@@ -166,14 +170,21 @@ export default async function CampaignPage({
             sentAt: s.sentAt?.toISOString() ?? null,
             leadId: s.leadId,
             contactId: s.contactId,
+            remindersSent: s.remindersSent,
+            repliedAt: s.repliedAt?.toISOString() ?? null,
+            outcome: s.outcome,
+            outcomeLabel: s.outcomeLabel,
+            outcomeReason: s.outcomeReason,
+            manual: s.outcomeSource === "manual",
+            newerReply: Boolean(s.outcomeSource === "manual" && s.lastReplyAt && s.outcomeAt && s.lastReplyAt > s.outcomeAt),
+            step:
+              s.outcome === "postponed" && s.suggestedStepAt
+                ? { text: s.suggestedStepText ?? "", at: s.suggestedStepAt.toISOString() }
+                : null,
           }))}
-          labels={{ name: run.detail.filterName, status: run.detail.filterStatus, all: run.detail.filterAll, cols: run.detail.cols }}
-          statusLabels={{ ...run.sendStatuses, sending: run.statuses.sending }}
-          skipLabels={run.skipReasons}
-          waErrors={run.waErrors}
-          allowAdd={run.detail.allowAdd}
-          empty={run.detail.noSends}
-          noMatches={run.detail.noMatches}
+          counts={detail.counts}
+          outcomes={parseReplyOutcomes(c.replyOutcomes)}
+          copy={run}
         />
       </section>
     </div>

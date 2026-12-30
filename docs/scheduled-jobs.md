@@ -40,9 +40,20 @@ There is no `campaigns-tick`. Confirm and resume send `campaigns/run.requested`.
 | `continue` (`sending`, rows still queued) | Next 15-minute slot inside the window |
 | `waiting_for_clients` | No timer |
 
-`waiting_for_clients` starts only from `client-source-sync`, and only when that sync’s `created` count is above zero and the tenant has a scheduled campaign with that wait reason. An empty audience and no scheduled campaign produce no campaign execution. Local readiness with the HTTP mock CRM: [campaign-crm-e2e.md](./campaign-crm-e2e.md) (Inngest sync only — Admin Sync now does not wake campaigns).
+`waiting_for_clients` starts only from `client-source-sync`, and only when that sync added clients or activated a new CSV version, and the tenant has a scheduled campaign with that wait reason. An empty audience and no scheduled campaign produce no campaign execution. Local readiness with the HTTP mock CRM: [campaign-crm-e2e.md](./campaign-crm-e2e.md) (Inngest sync only — Admin Sync now does not wake campaigns).
 
 A row left in `sending` for 15 minutes is marked `unknown` on the next run that actually starts. That run is the next scheduled wake, not a poll.
+
+## Campaign replies
+
+No timer and no poll: both functions start from an event.
+
+| Function | Event | Timing |
+|---|---|---|
+| `campaign-reply-classify` | `campaigns/reply.received`, one per inbound message to a campaign that sorts replies | Debounced per recipient: two quiet minutes, 15 at most, so a burst is one run |
+| `campaign-reply-reclassify` | `campaigns/reply.reclassify`, when the owner asks | Right away, up to 5 at a time |
+
+Each holds a `concurrency` of 1 per recipient. How a reply is sorted: [client-campaigns-sending.md](./client-campaigns-sending.md#sorting-replies).
 
 ## When the database is down
 

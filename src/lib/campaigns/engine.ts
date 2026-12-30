@@ -1275,23 +1275,24 @@ export async function sendCampaignChunk(
   return finish();
 }
 
-/** The person wrote after the opener. Catches a reply whose own bookkeeping failed. */
-async function repliedSinceOpener(tenantId: string, row: ClockRow): Promise<boolean> {
-  if (!row.sentAt) return false;
+/** When the person last wrote after the opener. Catches a reply whose own bookkeeping failed. */
+async function replySinceOpener(tenantId: string, row: ClockRow): Promise<Date | null> {
+  if (!row.sentAt) return null;
   const leads = await prisma.lead.findMany({
     where: { tenantId, OR: [{ externalUserId: { in: [row.phone, `+${row.phone}`] } }, ...(row.leadId ? [{ id: row.leadId }] : [])] },
     select: { id: true },
   });
-  if (!leads.length) return false;
+  if (!leads.length) return null;
   const conversations = await prisma.conversation.findMany({
     where: { tenantId, leadId: { in: leads.map((l) => l.id) } },
     select: { id: true },
   });
   const reply = await prisma.message.findFirst({
     where: { tenantId, conversationId: { in: conversations.map((c) => c.id) }, role: "lead", createdAt: { gt: row.sentAt } },
-    select: { id: true },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
   });
-  return Boolean(reply);
+  return reply?.createdAt ?? null;
 }
 
 type ReminderCampaign = { id: string; followUps: unknown; params: unknown; tenant: { name: string } };
@@ -1349,8 +1350,12 @@ async function sendReminder(
 
   // Checked after the claim, as close to the send as possible.
   const suppressed = await prisma.suppression.findFirst({ where: { tenantId, phone: row.phone }, select: { id: true } });
-  if (suppressed || (await repliedSinceOpener(tenantId, row))) {
-    await prisma.campaignSend.updateMany({ where: own, data: { startedAt: now, reminderClaimedAt: null } });
+  const repliedAt = await replySinceOpener(tenantId, row);
+  if (suppressed || repliedAt) {
+    await prisma.campaignSend.updateMany({
+      where: own,
+      data: { startedAt: now, reminderClaimedAt: null, ...(repliedAt ? { repliedAt, lastReplyAt: repliedAt } : {}) },
+    });
     return false;
   }
   if (!params) {

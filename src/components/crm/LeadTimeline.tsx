@@ -39,6 +39,8 @@ function describe(it: Item, ui: UiCopy, lang: Lang, wonLabel: string, clock: Clo
     case "note":
       return { icon: "note", title: fillUi(t.note, { actor }), sub: str(d.body) };
     case "next_step":
+      if (d.action === "next_step_auto") return { icon: "calPlus", title: t.nextAuto, sub: str(d.text) };
+      if (d.action === "next_step_auto_removed") return { icon: "calPlus", title: t.nextAutoRemoved };
       return d.action === "next_step_done"
         ? { icon: "check", title: fillUi(t.nextDone, { actor }) }
         : { icon: "calPlus", title: fillUi(t.nextSet, { actor }), sub: str(d.text) };

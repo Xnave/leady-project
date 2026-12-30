@@ -13,7 +13,9 @@ export type BookingStanceUiId = "passive" | "proactive";
 /** Operator copy for the CRM (leads v2). Placeholders like `{n}`, `{h}`, `{stage}`,
  * `{when}`, `{actor}` and `{time}` are filled with `fillUi`. */
 export type CrmCopy = {
-  stages: Record<"new" | "talking" | "qualified" | "link_sent" | "pending" | "won" | "lost" | "not_relevant", string>;
+  stages: Record<"new" | "talking" | "qualified" | "link_sent" | "pending" | "won" | "postponed" | "lost" | "not_relevant", string>;
+  /** "{campaign}" */
+  campaignReply: string;
   wonByCapability: Record<string, string>;
   tabs: Record<"needs" | "cold" | "active" | "won" | "closed" | "all", string>;
   cols: { lead: string; stage: string; stand: string; followUp: string; last: string };
@@ -1410,6 +1412,10 @@ export type UiCopy = {
           { title: string; tip: string }
         >;
       };
+      /** Labels for campaign replies. The owner's own labels are stored on the campaign. */
+      outcomes: Record<"not_relevant" | "details_received" | "postponed" | "unclear", string>;
+      /** Starting text the model reads. The owner can edit it. */
+      outcomeDescriptions: Record<"not_relevant" | "details_received" | "postponed", string>;
       form: {
         name: string;
         template: string;
@@ -1425,6 +1431,16 @@ export type UiCopy = {
         reminderAfterPrevious: string;
         followUpTask: string;
         followUpTaskAfter: string;
+        replies: string;
+        agentReplies: string;
+        agentRepliesOff: string;
+        classify: string;
+        classifyHint: string;
+        outcomeLabel: string;
+        outcomeDescription: string;
+        /** "{stage}" */
+        outcomeStage: string;
+        outcomeAdd: string;
         sendGap: string;
         noApproved: string;
         audience: string;
@@ -1512,7 +1528,21 @@ export type UiCopy = {
         sentOf: string;
         filterName: string;
         filterStatus: string;
-        filterAll: string;
+        progress: Record<"reminder_1" | "reminder_2" | "answered", string>;
+        /** "{n}" */
+        afterReminder: string;
+        answers: string;
+        unclassified: string;
+        changeLabel: string;
+        classifyOne: string;
+        classifyAgain: string;
+        classifying: string;
+        classifyDone: string;
+        classifyQueued: string;
+        manual: string;
+        manualNewer: string;
+        /** "{text}" "{when}" */
+        suggestedStep: string;
         cols: { n: string; name: string; phone: string; status: string; when: string };
         noMatches: string;
         /** Short button next to not_allowlisted skips. */

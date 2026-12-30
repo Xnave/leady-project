@@ -15,6 +15,12 @@ describe("pickAutoStage", () => {
     expect(pickAutoStage([sig("new"), sig("pending"), sig("talking")]).stage).toBe("pending");
     expect(pickAutoStage([sig("won"), sig("pending")]).stage).toBe("won");
   });
+  it("puts an automatic postponed over open stages, but not over a request", () => {
+    for (const s of ["new", "talking", "qualified", "link_sent"] as const) {
+      expect(pickAutoStage([sig(s), sig("postponed", "campaign_reply")])).toEqual({ stage: "postponed", reason: "campaign_reply" });
+    }
+    for (const s of ["pending", "won"] as const) expect(pickAutoStage([sig("postponed"), sig(s)]).stage).toBe(s);
+  });
   it("keeps the first reason on equal rank", () => {
     expect(pickAutoStage([sig("talking", "a"), sig("talking", "b")]).reason).toBe("a");
   });
@@ -149,6 +155,13 @@ describe("deriveLeadStage", () => {
       });
       expect(d).toEqual({ stage: closed, source: "manual", reason: "price" });
     }
+  });
+
+  it("moves a postponed lead on once the label no longer applies, and keeps one set by hand", () => {
+    const current = { stage: "postponed" as const, source: "auto" as const, reason: "campaign_reply", changedAt: t0 };
+    expect(deriveLeadStage({ ...base, current, signals: [sig("talking"), sig("qualified", "campaign_reply")] }).stage).toBe("qualified");
+    expect(deriveLeadStage({ ...base, current, signals: [sig("talking")] }).stage).toBe("talking");
+    expect(deriveLeadStage({ ...base, current: { ...current, source: "manual" }, signals: [sig("talking")] }).stage).toBe("postponed");
   });
 
   it("revives a manual lost lead that writes again", () => {

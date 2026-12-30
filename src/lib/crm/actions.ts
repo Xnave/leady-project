@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { appendAdminDecision } from "@/lib/admin-decisions";
 import { prisma } from "@/lib/db";
 import { safeRefreshLeadState } from "./refresh";
@@ -64,7 +65,7 @@ export async function setNextStep(o: {
   await prisma.$transaction([
     prisma.lead.update({
       where: { id: lead.id },
-      data: { nextStepText: done ? null : o.text, nextStepAt: o.at },
+      data: { nextStepText: done ? null : o.text, nextStepAt: o.at, nextStepSource: done ? "done" : "manual" },
     }),
     appendAdminDecision({
       tenantId: o.tenantId,
@@ -77,6 +78,46 @@ export async function setNextStep(o: {
     }),
   ]);
   await safeRefreshLeadState(o.tenantId, lead.id);
+}
+
+/**
+ * The next step a campaign reply asked for ("talk to me in a month"), or null when the
+ * reply asks for none. A step a person set is never touched. `previousAt` is the time
+ * suggested before for the same person: once someone closed it, it does not come back.
+ */
+export async function syncAutoNextStep(
+  tx: Prisma.TransactionClient,
+  o: { tenantId: string; leadId: string; step: { text: string; at: Date } | null; previousAt: Date | null },
+): Promise<void> {
+  const lead = await tx.lead.findFirst({
+    where: { id: o.leadId, tenantId: o.tenantId },
+    select: { nextStepText: true, nextStepAt: true, nextStepSource: true },
+  });
+  if (!lead) return;
+  if (lead.nextStepAt && lead.nextStepSource !== "auto") return;
+  if (!o.step && !lead.nextStepAt) return;
+  if (o.step) {
+    const sameTime = (d: Date | null) => d?.getTime() === o.step?.at.getTime();
+    if (!lead.nextStepAt && lead.nextStepSource === "done" && sameTime(o.previousAt)) return;
+    if (sameTime(lead.nextStepAt) && lead.nextStepText === o.step.text) return;
+  }
+  const written = await tx.lead.updateMany({
+    // Unchanged since it was read, so an edit made meanwhile wins.
+    where: { id: o.leadId, tenantId: o.tenantId, nextStepAt: lead.nextStepAt, nextStepSource: lead.nextStepSource },
+    data: { nextStepText: o.step?.text ?? null, nextStepAt: o.step?.at ?? null, nextStepSource: o.step ? "auto" : "" },
+  });
+  if (written.count === 0) return;
+  await tx.adminDecisionLog.create({
+    data: {
+      tenantId: o.tenantId,
+      leadId: o.leadId,
+      category: "lead",
+      action: o.step ? "next_step_auto" : "next_step_auto_removed",
+      actorUserId: "system",
+      actorLabel: "",
+      details: o.step ? { text: o.step.text, at: o.step.at.toISOString() } : {},
+    },
+  });
 }
 
 export async function snoozeLead(o: { tenantId: string; leadId: string; until: Date; actor: Actor }) {

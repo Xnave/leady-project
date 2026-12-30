@@ -57,10 +57,15 @@ export function snoozePresetUntil(days: 1 | 3 | 7, now: Date, tz: string): Date 
     month: "2-digit",
     day: "2-digit",
   }).format(new Date(now.getTime() + days * 86_400_000));
-  // Find the UTC instant whose local wall time is `${local}T09:00`.
-  const guess = new Date(`${local}T09:00:00Z`);
-  const offsetMin = tzOffsetMinutes(guess, tz);
-  return new Date(guess.getTime() - offsetMin * 60_000);
+  return zonedInstant(local, "09:00", tz);
+}
+
+/** The UTC instant when clocks in `tz` show `date` (YYYY-MM-DD) and `time` (HH:MM). */
+export function zonedInstant(date: string, time: string, tz: string): Date {
+  const wall = Date.parse(`${date}T${time}:00Z`);
+  const first = wall - tzOffsetMinutes(new Date(wall), tz) * 60_000;
+  // The offset is read again at the result, because the clock may change in between.
+  return new Date(wall - tzOffsetMinutes(new Date(first), tz) * 60_000);
 }
 
 function tzOffsetMinutes(at: Date, tz: string): number {

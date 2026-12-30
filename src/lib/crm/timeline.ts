@@ -30,7 +30,7 @@ export function buildLeadTimeline(src: TimelineSources): TimelineItem[] {
     items.push({ id: `note-${n.id}`, at: n.createdAt, kind: "note", data: { body: n.body, author: n.authorLabel } });
   }
   for (const d of src.decisions) {
-    if (d.category === "lead" && (d.action === "next_step_set" || d.action === "next_step_done")) {
+    if (d.category === "lead" && d.action.startsWith("next_step_")) {
       items.push({ id: `dec-${d.id}`, at: d.createdAt, kind: "next_step", data: { action: d.action, actor: d.actorLabel, ...(d.details as object) } });
     } else if (d.category === "lead" && d.action === "snooze") {
       items.push({ id: `dec-${d.id}`, at: d.createdAt, kind: "snooze", data: { actor: d.actorLabel, ...(d.details as object) } });

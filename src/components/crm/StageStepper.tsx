@@ -20,7 +20,7 @@ export function stageWhy(dto: Pick<LeadViewDTO, "stage" | "stageSource" | "stage
 }
 
 /**
- * Points for the open pipeline (`link_sent` only while the lead is on it). A closed lead (lost / not relevant) shows every
+ * Points for the open pipeline (`link_sent` only while the lead is on it). A lead off the pipeline (lost / not relevant / postponed) shows every
  * point dashed and none current; its stage is on the chip below. The chip opens the
  * same `StageMenu` as the list.
  */
@@ -36,7 +36,7 @@ export function StageStepper({
   onPick: (stage: PipelineStage, reason: string) => void;
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const closed = isClosedStage(dto.stage);
+  const closed = isClosedStage(dto.stage) || dto.stage === "postponed";
   const steps = RANKED_STAGES.filter((s) => s !== "link_sent" || dto.stage === "link_sent");
   const cur = (steps as readonly PipelineStage[]).indexOf(dto.stage);
   const label = stageLabel(ui, wonLabel, dto.stage);

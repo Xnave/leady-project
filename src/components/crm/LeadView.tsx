@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { LeadViewDTO, LeadViewScope } from "@/lib/crm/view";
-import type { UiCopy } from "@/lib/ui";
+import { fillUi, type UiCopy } from "@/lib/ui";
 import { DocumentChecklist } from "./DocumentChecklist";
 import { FollowUpBar } from "./FollowUpBar";
 import { initials } from "./format";
@@ -81,6 +81,11 @@ export function LeadView({ dto, ui, lang, variant, onChanged, wonLabel, tab: tab
                 {ui.common.intent}: <bdi>{d.intent}</bdi>
               </span>
             ) : null}
+            {d.replyLabel ? (
+              <span title={d.replyReason || undefined}>
+                {fillUi(ui.crm.campaignReply, { campaign: d.replyCampaign ?? "" })}: <bdi>{d.replyLabel}</bdi>
+              </span>
+            ) : null}
           </div>
         </div>
       </div>
@@ -137,6 +142,7 @@ export function LeadView({ dto, ui, lang, variant, onChanged, wonLabel, tab: tab
     <NextStepEditor
       text={d.nextStepText}
       at={d.nextStepAt}
+      auto={d.nextStepAuto}
       ui={ui}
       lang={lang}
       clock={clock}

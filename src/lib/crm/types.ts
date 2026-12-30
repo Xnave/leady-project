@@ -9,6 +9,7 @@ export const PIPELINE_STAGES = [
   "link_sent",
   "pending",
   "won",
+  "postponed",
   "lost",
   "not_relevant",
 ] as const;
@@ -20,7 +21,11 @@ export type PipelineStage = (typeof PIPELINE_STAGES)[number];
  * their own; only tenants that send links ever reach it, so the UI hides it until used.
  */
 export const RANKED_STAGES = ["new", "talking", "qualified", "link_sent", "pending", "won"] as const;
-export const ACTIVE_STAGES = ["new", "talking", "qualified", "link_sent", "pending"] as const;
+/**
+ * Open leads, for the Active tab. `postponed` is one of them but has no rank: the person
+ * asked to talk later, so it is a pause beside the pipeline and not a step in it.
+ */
+export const ACTIVE_STAGES = ["new", "talking", "qualified", "link_sent", "pending", "postponed"] as const;
 export const CLOSED_STAGES = ["lost", "not_relevant"] as const;
 
 export type StageSource = "auto" | "manual";
@@ -61,11 +66,16 @@ export function isActiveStage(v: string): boolean {
   return (ACTIVE_STAGES as readonly string[]).includes(v);
 }
 
+/** Whether silence means the lead went cold. Someone who asked to talk later is expected to be silent. */
+export function canGoCold(v: string): boolean {
+  return isActiveStage(v) && v !== "postponed";
+}
+
 export function isClosedStage(v: string): boolean {
   return (CLOSED_STAGES as readonly string[]).includes(v);
 }
 
-/** Index in the open pipeline; -1 for closed stages. */
+/** Index in the open pipeline; -1 for closed stages and `postponed`. */
 export function stageRank(stage: PipelineStage): number {
   return (RANKED_STAGES as readonly string[]).indexOf(stage);
 }

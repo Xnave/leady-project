@@ -23,3 +23,16 @@ export function campaignWaitEvent(tenantId: string, campaignId: string, at: stri
     data: { tenantId, campaignId, at },
   };
 }
+
+export const CAMPAIGN_REPLY_EVENT = "campaigns/reply.received";
+export const CAMPAIGN_RECLASSIFY_EVENT = "campaigns/reply.reclassify";
+
+/** Someone answered a campaign. Runs wait for a quiet moment, so a burst of messages is read together. */
+export function campaignReplyEvent(tenantId: string, sendId: string, messageId: string) {
+  return { id: `campaign-reply-${messageId}`, name: CAMPAIGN_REPLY_EVENT, data: { tenantId, sendId } };
+}
+
+/** The owner asked to classify again. Runs right away. */
+export function campaignReclassifyEvent(tenantId: string, sendId: string) {
+  return { name: CAMPAIGN_RECLASSIFY_EVENT, data: { tenantId, sendId } };
+}

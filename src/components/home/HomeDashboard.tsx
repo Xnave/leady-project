@@ -15,13 +15,14 @@ import { fillUi, type UiCopy, type UiLang } from "@/lib/ui";
 
 const FU_ICON: Record<FollowUpReason, IconName> = { handoff: "hand", approval: "clock", reminder: "bell", cold: "cold" };
 
-const STAGE_TONE: Record<(typeof RANKED_STAGES)[number], string> = {
+const STAGE_TONE: Record<(typeof RANKED_STAGES)[number] | "postponed", string> = {
   new: "new",
   talking: "talking",
   qualified: "qualified",
   link_sent: "link",
   pending: "pending",
   won: "won",
+  postponed: "postponed",
 };
 
 function locale(lang: UiLang): string {
@@ -247,7 +248,7 @@ function PipelineStrip({
   ui: UiCopy;
   wonLabel: string;
 }) {
-  const stages = RANKED_STAGES.filter((s) => s !== "link_sent" || counts.byStage.link_sent > 0);
+  const stages = ([...RANKED_STAGES, "postponed"] as const).filter((s) => (s !== "link_sent" && s !== "postponed") || counts.byStage[s] > 0);
   const total = stages.reduce((sum, s) => sum + counts.byStage[s], 0);
   const label = (s: PipelineStage) => (s === "won" ? wonLabel : ui.crm.stages[s]);
   const href = (s: PipelineStage) => (s === "won" ? "/leads?tab=won" : `/leads?tab=active&stage=${s}`);

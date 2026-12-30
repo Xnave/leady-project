@@ -12,6 +12,7 @@ export function shellFromRow(row: LeadRowDTO): LeadViewDTO {
     waUrl: "",
     igUrl: "",
     stageReason: "",
+    replyReason: "",
     stageChangedAt: row.lastAt,
     notes: [],
     timeline: [],
